@@ -492,9 +492,17 @@ static void reduce_mod_L(u8 out32[32], const u8 in64[64]) {
 		if (ge) {
 			u64 borrow = 0;
 			for (int w = 0; w < 4; ++w) {
+#if defined(__SIZEOF_INT128__)
 				unsigned __int128 diff = (unsigned __int128)cur[w] - L_64[w] - borrow;
 				cur[w] = (u64)diff;
 				borrow = (diff >> 64) ? 1 : 0;
+#else
+				u64 a = cur[w];
+				u64 b = L_64[w];
+				u64 next_borrow = (a < b) || ((a - b) < borrow);
+				cur[w] = a - b - borrow;
+				borrow = next_borrow;
+#endif
 			}
 		}
 	}
@@ -508,6 +516,20 @@ static void crypto_eddsa_reduce(u8 reduced[32], const u8 expanded[64])
 	reduce_mod_L(reduced, expanded);
 }
 
+#if !defined(__SIZEOF_INT128__)
+static inline void mul64x64(u64 a, u64 b, u64 &hi, u64 &lo) {
+	u64 a_lo = (u32)a, a_hi = a >> 32;
+	u64 b_lo = (u32)b, b_hi = b >> 32;
+	u64 p0 = a_lo * b_lo;
+	u64 p1 = a_lo * b_hi;
+	u64 p2 = a_hi * b_lo;
+	u64 p3 = a_hi * b_hi;
+	u64 mid = p1 + (p0 >> 32) + (u32)p2;
+	lo = (p0 & 0xFFFFFFFFULL) | (mid << 32);
+	hi = p3 + (mid >> 32) + (p2 >> 32);
+}
+#endif
+
 static void crypto_eddsa_mul_add(u8 r[32], const u8 a[32], const u8 b[32], const u8 c[32])
 {
 	u64 A[4], B[4], prod[8] = {0};
@@ -518,23 +540,48 @@ static void crypto_eddsa_mul_add(u8 r[32], const u8 a[32], const u8 b[32], const
 	for (int i = 0; i < 4; ++i) {
 		u64 carry = 0;
 		for (int j = 0; j < 4; ++j) {
+#if defined(__SIZEOF_INT128__)
 			unsigned __int128 t = (unsigned __int128)prod[i + j] + (unsigned __int128)A[i] * B[j] + carry;
 			prod[i + j] = (u64)t;
 			carry = (u64)(t >> 64);
+#else
+			u64 hi, lo;
+			mul64x64(A[i], B[j], hi, lo);
+			lo += carry;
+			if (lo < carry) hi++;
+			lo += prod[i + j];
+			if (lo < prod[i + j]) hi++;
+			prod[i + j] = lo;
+			carry = hi;
+#endif
 		}
 		prod[i + 4] = carry;
 	}
 	u64 carry = 0;
 	for (int i = 0; i < 4; ++i) {
 		u64 cv = load64_le(c + i * 8);
+#if defined(__SIZEOF_INT128__)
 		unsigned __int128 t = (unsigned __int128)prod[i] + cv + carry;
 		prod[i] = (u64)t;
 		carry = (u64)(t >> 64);
+#else
+		u64 sum1 = prod[i] + cv;
+		u64 c1 = (sum1 < prod[i]) ? 1 : 0;
+		u64 sum2 = sum1 + carry;
+		u64 c2 = (sum2 < sum1) ? 1 : 0;
+		prod[i] = sum2;
+		carry = c1 + c2;
+#endif
 	}
 	for (int i = 4; i < 8 && carry; ++i) {
+#if defined(__SIZEOF_INT128__)
 		unsigned __int128 t = (unsigned __int128)prod[i] + carry;
 		prod[i] = (u64)t;
 		carry = (u64)(t >> 64);
+#else
+		prod[i] += carry;
+		carry = (prod[i] < carry) ? 1 : 0;
+#endif
 	}
 	u8 full_buf[64];
 	for (int i = 0; i < 8; ++i) store64_le(full_buf + i * 8, prod[i]);

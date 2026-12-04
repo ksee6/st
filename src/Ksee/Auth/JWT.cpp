@@ -4,6 +4,7 @@
  */
 
 #include "../../../include/Ksee/Auth/JWT.hpp"
+#include "../../../include/Ksee/Yaml.hpp"
 #include "../../../include/Ksee/Algorithm/SHA.hpp"
 #include <string.h>
 #include <stdio.h>
@@ -120,7 +121,7 @@ static String hmacSHA256(const String &key, const String &data) {
 }
 
 // -----------------------------------------------------------------------------
-// Compact JSON Emitter for Tree<void>
+// Compact JSON Emitter for Bough
 // -----------------------------------------------------------------------------
 
 static String escapeJSONString(const String &s) {
@@ -149,11 +150,11 @@ static String escapeJSONString(const String &s) {
 // {"alg":"HS256","typ":"JWT"} base64url encoded
 static const char JWT_HEADER_B64[] = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
 
-String JWT::seal(const Tree<void> &tree, const String &key) {
+String JWT::seal(const Bough &tree, const String &key) {
     return seal(&tree, key);
 }
 
-String JWT::seal(const Tree<void> *tree, const String &key) {
+String JWT::seal(const Bough *tree, const String &key) {
     if (!tree || tree->isNull()) {
         return "";
     }
@@ -170,8 +171,8 @@ String JWT::seal(const String &jsonPayload, const String &key) {
     return signingInput + "." + sigB64;
 }
 
-Tree<void> JWT::open(const String &token, const String &key) {
-    Tree<void> invalid;
+Bough JWT::open(const String &token, const String &key) {
+    Bough invalid;
 
     Array<String> parts = token.split(".");
     if (parts.size() != 3) {
@@ -201,15 +202,15 @@ Tree<void> JWT::open(const String &token, const String &key) {
     if (!base64UrlDecode(headerB64, headerJson)) {
         return invalid;
     }
-    Tree<void> headerTree;
+    Bough headerTree;
     if (!parseYaml(headerJson, headerTree)) {
         return invalid;
     }
-    Tree<void> *algNode = headerTree.get("alg");
+    Bough *algNode = headerTree.findNode("alg");
     if (!algNode) {
         return invalid;
     }
-    if (auto s = dynamic_cast<Tree<String> *>(algNode)) {
+    if (auto s = dynamic_cast<BoughString *>(algNode)) {
         if (s->value != "HS256") {
             return invalid;
         }
@@ -223,7 +224,7 @@ Tree<void> JWT::open(const String &token, const String &key) {
         return invalid;
     }
 
-    Tree<void> result;
+    Bough result;
     if (!parseYaml(payloadJson, result)) {
         return invalid;
     }
@@ -232,7 +233,7 @@ Tree<void> JWT::open(const String &token, const String &key) {
 }
 
 bool JWT::verify(const String &token, const String &key) {
-    Tree<void> res = open(token, key);
+    Bough res = open(token, key);
     return !res.isNull();
 }
 

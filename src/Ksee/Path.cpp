@@ -28,40 +28,21 @@ static Array<String> splitByChar(const String &s, char delim) {
     return out;
 }
 
-static bool parseIpv4String(const String &s, Array<String> &octets, String &port) {
-    String host = s;
-    port = "";
-    long long colon = s.find(":");
-    if (colon != -1) {
-        host = s.substring(0, (usz)colon);
-        port = s.substring((usz)colon + 1);
-    }
-    Array<String> dots = splitByChar(host, '.');
-    if (dots.size() != 4) return false;
-    for (usz i = 0; i < 4; ++i) {
-        if (!isAllDigits(dots[i])) return false;
-        long long v = dots[i].toLong();
-        if (v < 0 || v > 255) return false;
-    }
-    octets = dots;
-    return true;
-}
-
-static bool parseIpv6String(const String &s, Array<String> &hextets, String &port) {
-    String host = s;
-    port = "";
-    if (s.startsWith("[") && s.includes("]")) {
-        long long close = s.find("]");
-        host = s.substring(1, (usz)close);
-        if ((usz)close + 1 < s.size() && s[(usz)close + 1] == ':') {
-            port = s.substring((usz)close + 2);
+static Array<String> splitPathEscaped(const String &s, char delim) {
+    Array<String> out;
+    usz start = 0;
+    for (usz i = 0; i < s.size(); ++i) {
+        if (s[i] == '\\' && i + 1 < s.size()) {
+            i++;
+            continue;
+        }
+        if (s[i] == (u8)delim) {
+            out.push(s.substring(start, i));
+            start = i + 1;
         }
     }
-    if (!host.includes(":")) return false;
-    Array<String> parts = splitByChar(host, ':');
-    if (parts.size() < 3 || parts.size() > 8) return false;
-    hextets = parts;
-    return true;
+    out.push(s.substring(start));
+    return out;
 }
 
 // -----------------------------------------------------------------------------
@@ -82,24 +63,10 @@ Path::Path(const Array<u32> &parts) : Array<String>() {
     }
 }
 
-#if defined(KSEE_HAS_STD_INITIALIZER_LIST)
-Path::Path(std::initializer_list<String> list) : Array<String>() {
-    for (const auto &item : list) {
-        push(item);
-    }
-}
-
-Path::Path(std::initializer_list<const char*> list) : Array<String>() {
-    for (const auto &item : list) {
-        push(String(item));
-    }
-}
-#endif
-
 Path::Path(const String &path) : Array<String>() {
     if (path.isEmpty()) return;
 
-    // 1. Direct comma-separated segments: "4,1,1,1,1,123" or "1,1" or "0,path,to"
+    // 1. Direct comma-separated segments: "1,1" or "0,path,to"
     if (path.includes(",")) {
         Array<String> items = splitByChar(path, ',');
         for (usz i = 0; i < items.size(); ++i) {
@@ -108,31 +75,12 @@ Path::Path(const String &path) : Array<String>() {
         return;
     }
 
-    // 2. IPv4 detection: "192.168.1.1:80" or "192.168.1.1"
-    Array<String> octets;
-    String portStr;
-    if (parseIpv4String(path, octets, portStr)) {
-        push("4");
-        for (usz i = 0; i < 4; ++i) push(octets[i]);
-        if (!portStr.isEmpty()) push(portStr);
-        return;
-    }
-
-    // 3. IPv6 detection: "[::1]:8080" or "fe80::1"
-    Array<String> hextets;
-    if (parseIpv6String(path, hextets, portStr)) {
-        push("6");
-        for (usz i = 0; i < hextets.size(); ++i) push(hextets[i]);
-        if (!portStr.isEmpty()) push(portStr);
-        return;
-    }
-
-    // 4. Root path: starts with /
+    // 2. Root path: starts with /
     if (path.startsWith("/")) {
         push("0");
         String rest = path.substring(1);
         if (!rest.isEmpty()) {
-            Array<String> segs = splitByChar(rest, '/');
+            Array<String> segs = splitPathEscaped(rest, '/');
             for (usz i = 0; i < segs.size(); ++i) {
                 push(segs[i]);
             }
@@ -142,7 +90,7 @@ Path::Path(const String &path) : Array<String>() {
 
     // 5. General relative path: "a/b/c"
     if (path.includes("/")) {
-        Array<String> segs = splitByChar(path, '/');
+        Array<String> segs = splitPathEscaped(path, '/');
         for (usz i = 0; i < segs.size(); ++i) {
             push(segs[i]);
         }
@@ -168,20 +116,11 @@ Path &Path::operator=(const char *str) {
 // -----------------------------------------------------------------------------
 
 const Path Path::Back = Path(String("1,1"));
-const Path Path::Control = Path(String("1"));
 const Path Path::Self = Path(String("0"));
-const Path Path::IPv4 = Path(String("4"));
-const Path Path::IPv6 = Path(String("6"));
-const Path Path::Ipv4 = Path::IPv4;
-const Path Path::Ipv6 = Path::IPv6;
 
 // -----------------------------------------------------------------------------
 // Type / Mode checks
 // -----------------------------------------------------------------------------
-
-bool Path::isControl() const {
-    return size() >= 1 && (*this)[0] == "1";
-}
 
 bool Path::isBack() const {
     return size() >= 2 && (*this)[0] == "1" && (*this)[1] == "1";
@@ -191,63 +130,8 @@ bool Path::isSelf() const {
     return size() == 1 && (*this)[0] == "0";
 }
 
-bool Path::isIPv4() const {
-    return size() >= 1 && (*this)[0] == "4";
-}
-
-bool Path::isIPv6() const {
-    return size() >= 1 && (*this)[0] == "6";
-}
-
 bool Path::isRoot() const {
     return size() >= 1 && (*this)[0] == "0";
-}
-
-// -----------------------------------------------------------------------------
-// Network getters
-// -----------------------------------------------------------------------------
-
-Array<u8> Path::ipv4() const {
-    Array<u8> res;
-    if (isIPv4() && size() >= 5) {
-        for (usz i = 1; i <= 4; ++i) {
-            res.push((u8)(*this)[i].toLong());
-        }
-    }
-    return res;
-}
-
-Array<u8> Path::ipv6() const {
-    Array<u8> res;
-    if (isIPv6() && size() > 1) {
-        for (usz i = 1; i < size(); ++i) {
-            if (isAllDigits((*this)[i])) {
-                res.push((u8)(*this)[i].toLong());
-            }
-        }
-    }
-    return res;
-}
-
-u16 Path::port() const {
-    if (isIPv4()) {
-        if (size() >= 6 && isAllDigits((*this)[5])) {
-            long long p = (*this)[5].toLong();
-            if (p > 0 && p <= 65535) return (u16)p;
-        }
-        return 0;
-    }
-    if (isIPv6()) {
-        if (size() > 2) {
-            const String &last = (*this)[size() - 1];
-            if (isAllDigits(last)) {
-                long long p = last.toLong();
-                if (p > 0 && p <= 65535) return (u16)p;
-            }
-        }
-        return 0;
-    }
-    return 0;
 }
 
 // -----------------------------------------------------------------------------
@@ -334,41 +218,387 @@ Path Path::common(const Path &other) const {
 }
 
 // -----------------------------------------------------------------------------
+// Wildcard Capture Matching & Inline Predicate Helpers
+// -----------------------------------------------------------------------------
+
+static bool matchDotSegment(const String &patSeg, const String &targetSeg, Array<String> &captures) {
+    if (patSeg == "*") {
+        captures.push(targetSeg);
+        return true;
+    }
+    if (patSeg == "." || patSeg == ".." || !patSeg.includes(".")) {
+        return patSeg == targetSeg;
+    }
+
+    Array<String> patParts = splitByChar(patSeg, '.');
+    Array<String> tgtParts = splitByChar(targetSeg, '.');
+
+    String patBase = patParts.isEmpty() ? String() : patParts[0];
+    String tgtBase = tgtParts.isEmpty() ? String() : tgtParts[0];
+
+    if (patBase == "*") {
+        captures.push(tgtBase);
+    } else if (!patBase.isEmpty() && patBase != tgtBase) {
+        return false;
+    }
+
+    Array<String> patTags;
+    for (usz i = 1; i < patParts.size(); ++i) {
+        if (!patParts[i].isEmpty()) patTags.push(patParts[i]);
+    }
+    Array<String> tgtTags;
+    for (usz i = 1; i < tgtParts.size(); ++i) {
+        if (!tgtParts[i].isEmpty()) tgtTags.push(tgtParts[i]);
+    }
+
+    Array<bool> used;
+    used.allocate(tgtTags.size());
+    for (usz j = 0; j < tgtTags.size(); ++j) used.push(false);
+
+    for (usz i = 0; i < patTags.size(); ++i) {
+        if (patTags[i] == "*") continue;
+        bool found = false;
+        for (usz j = 0; j < tgtTags.size(); ++j) {
+            if (!used[j] && tgtTags[j] == patTags[i]) {
+                used[j] = true;
+                found = true;
+                break;
+            }
+        }
+        if (!found) return false;
+    }
+
+    for (usz i = 0; i < patTags.size(); ++i) {
+        if (patTags[i] != "*") continue;
+        bool picked = false;
+        for (usz j = 0; j < tgtTags.size(); ++j) {
+            if (!used[j]) {
+                used[j] = true;
+                captures.push(tgtTags[j]);
+                picked = true;
+                break;
+            }
+        }
+        if (!picked) return false;
+    }
+    return true;
+}
+
+static bool matchCaptureRec(const Path &pat, usz pi, const Path &target, usz ti, Array<String> &captures) {
+    if (pi == pat.size() && ti == target.size()) {
+        return true;
+    }
+    if (pi == pat.size()) {
+        return false;
+    }
+    if (pat[pi] == "**") {
+        // Greedy or non-greedy: try consuming 0..remaining segments
+        for (usz take = 0; ti + take <= target.size(); ++take) {
+            Array<String> sub = captures;
+            String joined;
+            for (usz k = 0; k < take; ++k) {
+                if (k > 0) joined += "/";
+                joined += target[ti + k];
+            }
+            sub.push(joined);
+            if (matchCaptureRec(pat, pi + 1, target, ti + take, sub)) {
+                captures = Ksee::Move(sub);
+                return true;
+            }
+        }
+        return false;
+    }
+    if (ti == target.size()) {
+        return false;
+    }
+    Array<String> sub = captures;
+    if (matchDotSegment(pat[pi], target[ti], sub)) {
+        if (matchCaptureRec(pat, pi + 1, target, ti + 1, sub)) {
+            captures = Ksee::Move(sub);
+            return true;
+        }
+    }
+    return false;
+}
+
+Array<String> Path::match(const Path &other) const {
+    Array<String> captures;
+    if (!matchCaptureRec(*this, 0, other, 0, captures)) {
+        captures.clear();
+    }
+    return captures;
+}
+
+static long long findUnescapedChar(const String &s, char target, usz start = 0) {
+    for (usz i = start; i < s.size(); ++i) {
+        if (s[i] == '\\') { i++; continue; }
+        if ((char)s[i] == target) return (long long)i;
+    }
+    return -1;
+}
+
+struct PathPredPart {
+    String key;
+    String op;
+    String val;
+};
+
+static Array<PathPredPart> parseLastSegmentPreds(const String &seg, String &baseOut) {
+    Array<PathPredPart> out;
+    long long qPos = findUnescapedChar(seg, '?');
+    if (qPos < 0) {
+        baseOut = seg;
+        return out;
+    }
+    baseOut = seg.substring(0, (usz)qPos);
+    String query = seg.substring((usz)qPos + 1);
+    usz i = 0;
+    while (i < query.size()) {
+        usz nextAmp = query.size();
+        long long amp = findUnescapedChar(query, '&', i);
+        if (amp >= 0) nextAmp = (usz)amp;
+        String item = query.substring(i, nextAmp);
+        i = nextAmp + 1;
+        if (item.isEmpty()) continue;
+
+        PathPredPart p;
+        // Detect operators: <=, >=, =, <, >, @
+        long long opPos = -1;
+        usz opLen = 0;
+        for (usz k = 0; k < item.size(); ++k) {
+            if (item[k] == '\\') { k++; continue; }
+            char c = (char)item[k];
+            char n = (k + 1 < item.size()) ? (char)item[k + 1] : '\0';
+            if ((c == '<' || c == '>') && n == '=') {
+                opPos = (long long)k; opLen = 2; break;
+            }
+            if (c == '=' || c == '<' || c == '>' || c == '@') {
+                opPos = (long long)k; opLen = 1; break;
+            }
+        }
+        if (opPos >= 0) {
+            p.key = item.substring(0, (usz)opPos);
+            p.op = item.substring((usz)opPos, (usz)opPos + opLen);
+            p.val = item.substring((usz)opPos + opLen);
+        } else {
+            p.key = item;
+        }
+        out.push(p);
+    }
+    return out;
+}
+
+String Path::get(const String &key) const {
+    if (isEmpty()) return "";
+    String base;
+    Array<PathPredPart> preds = parseLastSegmentPreds((*this)[size() - 1], base);
+    for (usz i = 0; i < preds.size(); ++i) {
+        if (preds[i].key == key) return preds[i].val;
+    }
+    return "";
+}
+
+bool Path::has(const String &key) const {
+    if (isEmpty()) return false;
+    String base;
+    Array<PathPredPart> preds = parseLastSegmentPreds((*this)[size() - 1], base);
+    for (usz i = 0; i < preds.size(); ++i) {
+        if (preds[i].key == key) return true;
+    }
+    return false;
+}
+
+String Path::op(const String &key) const {
+    if (isEmpty()) return "";
+    String base;
+    Array<PathPredPart> preds = parseLastSegmentPreds((*this)[size() - 1], base);
+    for (usz i = 0; i < preds.size(); ++i) {
+        if (preds[i].key == key) return preds[i].op;
+    }
+    return "";
+}
+
+void Path::set(const String &key, const String &value, const String &opStr) {
+    if (isEmpty()) {
+        push("");
+    }
+    String base;
+    Array<PathPredPart> preds = parseLastSegmentPreds((*this)[size() - 1], base);
+    bool updated = false;
+    for (usz i = 0; i < preds.size(); ++i) {
+        if (preds[i].key == key) {
+            preds[i].op = opStr;
+            preds[i].val = value;
+            updated = true;
+            break;
+        }
+    }
+    if (!updated) {
+        preds.push({key, opStr, value});
+    }
+    String rebuilt = base;
+    if (!preds.isEmpty()) {
+        rebuilt += "?";
+        for (usz i = 0; i < preds.size(); ++i) {
+            if (i > 0) rebuilt += "&";
+            rebuilt += preds[i].key + preds[i].op + preds[i].val;
+        }
+    }
+    (*this)[size() - 1] = rebuilt;
+}
+
+// -----------------------------------------------------------------------------
+// Range & Index Helpers ([from:to], [x:], [:x], [x], [])
+// -----------------------------------------------------------------------------
+
+struct ParsedPathRange {
+    bool valid = false;
+    bool hasFrom = false;
+    usz from = 0;
+    bool hasTo = false;
+    usz to = 0;
+    bool hasPos = false;
+    usz pos = 0;
+    bool hasAppend = false;
+    usz bracketStart = 0;
+};
+
+static bool isCharEscaped(const String &s, usz idx) {
+    usz bs = 0;
+    while (idx > bs && s[idx - 1 - bs] == '\\') bs++;
+    return (bs % 2) == 1;
+}
+
+static ParsedPathRange parseLastSegmentRange(const String &seg) {
+    ParsedPathRange r;
+    if (seg.size() < 2 || seg[seg.size() - 1] != ']') return r;
+    if (isCharEscaped(seg, seg.size() - 1)) return r;
+
+    long long openB = -1;
+    for (long long k = (long long)seg.size() - 2; k >= 0; --k) {
+        if (seg[(usz)k] == '[' && !isCharEscaped(seg, (usz)k)) {
+            openB = k;
+            break;
+        }
+        if (seg[(usz)k] == ']') break;
+    }
+    if (openB < 0) return r;
+
+    String inner = seg.substring((usz)openB + 1, seg.size() - 1);
+    r.bracketStart = (usz)openB;
+    if (inner.isEmpty()) {
+        r.valid = true;
+        r.hasAppend = true;
+        return r;
+    }
+
+    long long colon = -1;
+    for (usz i = 0; i < inner.size(); ++i) {
+        if (inner[i] == ':') { colon = (long long)i; break; }
+    }
+
+    if (colon >= 0) {
+        String lhs = inner.substring(0, (usz)colon);
+        String rhs = inner.substring((usz)colon + 1);
+        if ((!lhs.isEmpty() && !isAllDigits(lhs)) || (!rhs.isEmpty() && !isAllDigits(rhs))) {
+            return ParsedPathRange{};
+        }
+        r.valid = true;
+        if (!lhs.isEmpty()) {
+            r.hasFrom = true;
+            r.from = (usz)lhs.toLong();
+        }
+        if (!rhs.isEmpty()) {
+            r.hasTo = true;
+            r.to = (usz)rhs.toLong();
+        }
+        return r;
+    }
+
+    if (!isAllDigits(inner)) return ParsedPathRange{};
+    r.valid = true;
+    r.hasPos = true;
+    r.pos = (usz)inner.toLong();
+    return r;
+}
+
+bool Path::hasRangeFrom() const {
+    if (isEmpty()) return false;
+    return parseLastSegmentRange((*this)[size() - 1]).hasFrom;
+}
+
+usz Path::rangeFrom() const {
+    if (isEmpty()) return 0;
+    return parseLastSegmentRange((*this)[size() - 1]).from;
+}
+
+bool Path::hasRangeTo() const {
+    if (isEmpty()) return false;
+    return parseLastSegmentRange((*this)[size() - 1]).hasTo;
+}
+
+usz Path::rangeTo() const {
+    if (isEmpty()) return 0;
+    return parseLastSegmentRange((*this)[size() - 1]).to;
+}
+
+bool Path::hasPos() const {
+    if (isEmpty()) return false;
+    return parseLastSegmentRange((*this)[size() - 1]).hasPos;
+}
+
+usz Path::pos() const {
+    if (isEmpty()) return 0;
+    return parseLastSegmentRange((*this)[size() - 1]).pos;
+}
+
+bool Path::hasPosAppend() const {
+    if (isEmpty()) return false;
+    return parseLastSegmentRange((*this)[size() - 1]).hasAppend;
+}
+
+Path Path::stripRange() const {
+    if (isEmpty()) return *this;
+    ParsedPathRange r = parseLastSegmentRange((*this)[size() - 1]);
+    if (!r.valid) return *this;
+    Path out;
+    for (usz i = 0; i + 1 < size(); ++i) {
+        out.push((*this)[i]);
+    }
+    String stripped = (*this)[size() - 1].substring(0, r.bracketStart);
+    if (!stripped.isEmpty()) {
+        out.push(stripped);
+    }
+    return out;
+}
+
+String Path::name() const {
+    if (isEmpty()) return "";
+    if (isRoot() && size() == 1) return "";
+    Path base = stripRange();
+    if (base.isEmpty() || (base.isRoot() && base.size() == 1)) return "";
+    const String &last = base[base.size() - 1];
+    long long qPos = findUnescapedChar(last, '?');
+    String head = (qPos >= 0) ? last.substring(0, (usz)qPos) : last;
+    // Unescape backslash escapes ('.' is not escapable)
+    String out;
+    for (usz i = 0; i < head.size(); ++i) {
+        if (head[i] == '\\' && i + 1 < head.size() && head[i + 1] != '.') {
+            i++;
+            out.push(head[i]);
+        } else {
+            out.push(head[i]);
+        }
+    }
+    return out;
+}
+
+// -----------------------------------------------------------------------------
 // Serialization
 // -----------------------------------------------------------------------------
 
 String Path::toString() const {
     if (isEmpty()) return "";
-
-    if (isIPv4() && size() >= 5) {
-        String s = (*this)[1] + "." + (*this)[2] + "." + (*this)[3] + "." + (*this)[4];
-        if (size() >= 6) {
-            s += ":" + (*this)[5];
-        }
-        return s;
-    }
-
-    if (isIPv6() && size() > 1) {
-        String s;
-        usz lastIdx = (size() > 2 && isAllDigits((*this)[size() - 1])) ? size() - 1 : size();
-        for (usz i = 1; i < lastIdx; ++i) {
-            if (i > 1) s += ":";
-            s += (*this)[i];
-        }
-        if (lastIdx < size()) {
-            s = "[" + s + "]:" + (*this)[size() - 1];
-        }
-        return s;
-    }
-
-    if (isControl()) {
-        String s;
-        for (usz i = 0; i < size(); ++i) {
-            if (i > 0) s += ",";
-            s += (*this)[i];
-        }
-        return s;
-    }
 
     if (isRoot()) {
         if (size() == 1) return "/";

@@ -79,13 +79,32 @@ public:
    * @brief Internal physical control block for contiguous memory management and reference counting.
    */
   struct Block {
-    usz useCount; ///< Number of Array/Fragment instances sharing this block.
-    usz capacity; ///< Total allocated capacity in elements.
-    usz _length;  ///< Actually used length of the allocated memory.
+    usz useCounter; ///< Number of Array/Diff/Fragment instances sharing this block.
+    usz capacity;   ///< Total allocated capacity in elements.
+    u64 length;     ///< Actually used length of the allocated memory.
+    void *position = nullptr; ///< Pointer to payload data (stores items like std::vector).
 
     IMemoryDevice *device =
         nullptr; ///< Pointer to memory device (nullptr for CPU).
     void *deviceHandle = nullptr; ///< Opaque handle for device-resident data.
+
+    void incrementUse() {
+#if defined(__GNUC__) || defined(__clang__)
+      __atomic_add_fetch(&useCounter, 1, __ATOMIC_RELAXED);
+#else
+      ++useCounter;
+#endif
+    }
+
+    void decrementUse() {
+#if defined(__GNUC__) || defined(__clang__)
+      if (__atomic_fetch_sub(&useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
+#else
+      if (--useCounter == 0) {
+#endif
+        Block::destroy(this);
+      }
+    }
 
     /** @brief Returns a pointer to the start of the payload data. */
     T *get_data() {
@@ -112,11 +131,12 @@ public:
       usz total = header_size + worst_padding + payload_size;
       u8 *raw = (u8 *)::operator new(total);
       Block *b = (Block *)raw;
-      b->useCount = 1;
+      b->useCounter = 1;
       b->capacity = cap;
-      b->_length = 0;
+      b->length = 0;
       b->device = nullptr;
       b->deviceHandle = nullptr;
+      b->position = b->get_data();
       return b;
     }
 
@@ -125,11 +145,12 @@ public:
       usz total = sizeof(Block) + alignof(T);
       u8 *raw = (u8 *)::operator new(total);
       Block *b = (Block *)raw;
-      b->useCount = 1;
+      b->useCounter = 1;
       b->capacity = 0;
-      b->_length = size / sizeof(T);
+      b->length = size / sizeof(T);
       b->device = dev;
       b->deviceHandle = dev->alloc(size);
+      b->position = b->deviceHandle;
       return b;
     }
 
@@ -138,11 +159,12 @@ public:
       usz total = sizeof(Block) + alignof(T);
       u8 *raw = (u8 *)::operator new(total);
       Block *b = (Block *)raw;
-      b->useCount = 1;
+      b->useCounter = 1;
       b->capacity = 0;
-      b->_length = count;
+      b->length = count;
       b->device = dev;
       b->deviceHandle = handle;
+      b->position = handle;
       return b;
     }
 
@@ -156,10 +178,64 @@ public:
       }
       if (!b->device) {
         T *ptr = b->get_data();
-        for (usz i = 0; i < b->_length; ++i)
+        for (usz i = 0; i < (usz)b->length; ++i)
           ptr[i].~T();
       }
       ::operator delete(b);
+    }
+  };
+
+  /**
+   * @class Diff
+   * @brief Middleman between Array and Block: tracks a slice [offset, offset + intendedLength)
+   *        and manages Block::useCounter via RAII.
+   */
+  class Diff {
+  public:
+    Block *block = nullptr;
+    u64 offset = 0;
+    u64 intendedLength = 0;
+
+    Diff() = default;
+    Diff(Block *b, u64 off = 0, u64 len = 0)
+        : block(b), offset(off), intendedLength(len) {
+      if (block) block->incrementUse();
+    }
+    Diff(const Diff &o)
+        : block(o.block), offset(o.offset), intendedLength(o.intendedLength) {
+      if (block) block->incrementUse();
+    }
+    Diff(Diff &&o) noexcept
+        : block(o.block), offset(o.offset), intendedLength(o.intendedLength) {
+      o.block = nullptr;
+      o.offset = 0;
+      o.intendedLength = 0;
+    }
+    Diff &operator=(const Diff &o) {
+      if (this == &o) return *this;
+      if (o.block) o.block->incrementUse();
+      if (block) block->decrementUse();
+      block = o.block;
+      offset = o.offset;
+      intendedLength = o.intendedLength;
+      return *this;
+    }
+    Diff &operator=(Diff &&o) noexcept {
+      if (this == &o) return *this;
+      if (block) block->decrementUse();
+      block = o.block;
+      offset = o.offset;
+      intendedLength = o.intendedLength;
+      o.block = nullptr;
+      o.offset = 0;
+      o.intendedLength = 0;
+      return *this;
+    }
+    ~Diff() {
+      if (block) {
+        block->decrementUse();
+        block = nullptr;
+      }
     }
   };
 
@@ -188,6 +264,41 @@ public:
   Fragment *_fragments;
   usz _fragmentCount;
   usz _fragmentCap;
+
+private:
+  Diff *diffs = nullptr;
+  usz _diffCount = 0;
+  usz _diffCap = 0;
+
+  void ensureDiffCap(usz cap) {
+    if (cap <= _diffCap)
+      return;
+    usz newCap = _diffCap == 0 ? 4 : _diffCap * 2;
+    while (newCap < cap)
+      newCap *= 2;
+    Diff *nd = (Diff *)::operator new(sizeof(Diff) * newCap);
+    for (usz k = 0; k < _diffCount; ++k) {
+      new (&nd[k]) Diff(Ksee::Move(diffs[k]));
+      diffs[k].~Diff();
+    }
+    if (diffs)
+      ::operator delete(diffs);
+    diffs = nd;
+    _diffCap = newCap;
+  }
+
+  void clearDiffs() {
+    for (usz i = 0; i < _diffCount; ++i)
+      diffs[i].~Diff();
+    if (diffs) {
+      ::operator delete(diffs);
+      diffs = nullptr;
+    }
+    _diffCount = 0;
+    _diffCap = 0;
+  }
+
+public:
 
   Array()
       : block(nullptr), _data(nullptr), _length(0), offset(0), _dims(nullptr),
@@ -243,7 +354,7 @@ public:
       for (usz i = 0; i < _fragmentCount; ++i) {
         _fragments[i] = other._fragments[i];
         if (_fragments[i].block)
-          _fragments[i].block->useCount++;
+          _fragments[i].block->useCounter++;
       }
     } else {
       block = other.block;
@@ -251,7 +362,13 @@ public:
       _length = other._length;
       offset = other.offset;
       if (block)
-        block->useCount++;
+        block->incrementUse();
+    }
+    if (other._diffCount > 0) {
+      ensureDiffCap(other._diffCount);
+      for (usz i = 0; i < other._diffCount; ++i)
+        new (&diffs[i]) Diff(other.diffs[i]);
+      _diffCount = other._diffCount;
     }
   }
 
@@ -259,7 +376,8 @@ public:
       : block(other.block), _data(other._data), _length(other._length),
         offset(other.offset), _dims(other._dims), _rank(other._rank),
         _fragments(other._fragments), _fragmentCount(other._fragmentCount),
-        _fragmentCap(other._fragmentCap) {
+        _fragmentCap(other._fragmentCap),
+        diffs(other.diffs), _diffCount(other._diffCount), _diffCap(other._diffCap) {
     other.block = nullptr;
     other._data = nullptr;
     other._length = 0;
@@ -269,6 +387,9 @@ public:
     other._fragments = nullptr;
     other._fragmentCount = 0;
     other._fragmentCap = 0;
+    other.diffs = nullptr;
+    other._diffCount = 0;
+    other._diffCap = 0;
   }
 
   Array &operator=(const Array &other) {
@@ -277,10 +398,10 @@ public:
     if (other._fragmentCount > 0) {
       for (usz i = 0; i < other._fragmentCount; ++i) {
         if (other._fragments[i].block)
-          other._fragments[i].block->useCount++;
+          other._fragments[i].block->useCounter++;
       }
     } else if (other.block) {
-      other.block->useCount++;
+      other.block->useCounter++;
     }
     destroy();
     if (_dims) {
@@ -306,6 +427,12 @@ public:
       _length = other._length;
       offset = other.offset;
     }
+    if (other._diffCount > 0) {
+      ensureDiffCap(other._diffCount);
+      for (usz i = 0; i < other._diffCount; ++i)
+        new (&diffs[i]) Diff(other.diffs[i]);
+      _diffCount = other._diffCount;
+    }
     return *this;
   }
 
@@ -326,6 +453,9 @@ public:
     _fragments = other._fragments;
     _fragmentCount = other._fragmentCount;
     _fragmentCap = other._fragmentCap;
+    diffs = other.diffs;
+    _diffCount = other._diffCount;
+    _diffCap = other._diffCap;
 
     other.block = nullptr;
     other._data = nullptr;
@@ -336,6 +466,9 @@ public:
     other._fragments = nullptr;
     other._fragmentCount = 0;
     other._fragmentCap = 0;
+    other.diffs = nullptr;
+    other._diffCount = 0;
+    other._diffCap = 0;
     return *this;
   }
 
@@ -371,7 +504,7 @@ private:
     f.data = f.block->get_data();
     new (&f.data[0]) T();
     f.length = 1;
-    f.block->_length = 1;
+    f.block->length = 1;
     new (&f.data[1]) T();
     f.offset = off;
     return f;
@@ -393,7 +526,7 @@ private:
       f.length = 0;
       new (&f.data[0]) T();
     }
-    if (f.block->useCount > 1 || f.data != f.block->get_data() ||
+    if (f.block->useCounter > 1 || f.data != f.block->get_data() ||
         f.length + 1 > f.block->capacity) {
       usz old_s = f.length;
       usz new_cap = (old_s + 1) * 2;
@@ -401,30 +534,30 @@ private:
         new_cap = KSEE_ARRAY_MIN_CAP;
       Block *nb = Block::allocate(new_cap);
       T *dst = nb->get_data();
-      bool canMove = (f.block && f.block->useCount == 1);
+      bool canMove = (f.block && f.block->useCounter == 1);
       for (usz i = 0; i < old_s; ++i) {
         ArrayDetail::copyOrMove(&dst[i], f.data[i], canMove);
       }
       new (&dst[old_s]) T(val);
-      nb->_length = old_s + 1;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s + 1;
+      new (&dst[nb->length]) T();
       if (f.block) {
 #if defined(__GNUC__) || defined(__clang__)
-        if (__atomic_fetch_sub(&f.block->useCount, 1, __ATOMIC_ACQ_REL) == 1) {
+        if (__atomic_fetch_sub(&f.block->useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
 #else
-        if (--f.block->useCount == 0) {
+        if (--f.block->useCounter == 0) {
 #endif
           Block::destroy(f.block);
         }
       }
       f.block = nb;
       f.data = nb->get_data();
-      f.length = nb->_length;
+      f.length = nb->length;
       return;
     }
     f.data[f.length].~T();
     new (&f.data[f.length]) T(val);
-    f.block->_length++;
+    f.block->length++;
     f.length++;
     new (&f.data[f.length]) T();
   }
@@ -443,9 +576,9 @@ private:
       _fragmentCount = 1;
     } else if (block) {
 #if defined(__GNUC__) || defined(__clang__)
-      if (__atomic_fetch_sub(&block->useCount, 1, __ATOMIC_ACQ_REL) == 1) {
+      if (__atomic_fetch_sub(&block->useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
 #else
-      if (--block->useCount == 0) {
+      if (--block->useCounter == 0) {
 #endif
         Block::destroy(block);
       }
@@ -462,7 +595,7 @@ private:
     T *ptr = block->get_data();
     for (usz k = 0; k < len; ++k)
       new (&ptr[k]) T();
-    block->_length = len;
+    block->length = len;
     new (&ptr[len]) T();
     _data = ptr;
     _length = len;
@@ -476,18 +609,18 @@ private:
         return _data[0];
       }
       if (idx == offset + _length) {
-        if (!block || _length + 1 > block->capacity || block->useCount > 1) {
+        if (!block || _length + 1 > block->capacity || block->useCounter > 1) {
           allocate((_length + 1) * 2);
         }
         _data[_length].~T();
         new (&_data[_length]) T();
         _length++;
-        block->_length = _length;
+        block->length = _length;
         new (&_data[_length]) T();
         return _data[_length - 1];
       }
       if (offset > 0 && idx == offset - 1) {
-        if (!block || _length + 1 > block->capacity || block->useCount > 1) {
+        if (!block || _length + 1 > block->capacity || block->useCounter > 1) {
           allocate((_length + 1) * 2);
         }
         _data[_length].~T();
@@ -498,7 +631,7 @@ private:
         new (&_data[0]) T();
         _length++;
         offset--;
-        block->_length = _length;
+        block->length = _length;
         new (&_data[_length]) T();
         return _data[0];
       }
@@ -518,31 +651,31 @@ private:
 
     if (best_ext != -1) {
       Fragment &f = _fragments[best_ext];
-      if (!f.block || f.length + 1 > f.block->capacity || f.block->useCount > 1) {
+      if (!f.block || f.length + 1 > f.block->capacity || f.block->useCounter > 1) {
         usz new_cap = (f.length + 1) * 2;
         if (new_cap < KSEE_ARRAY_MIN_CAP)
           new_cap = KSEE_ARRAY_MIN_CAP;
         Block *nb = Block::allocate(new_cap);
         T *dst = nb->get_data();
-        bool canMove = (f.block && f.block->useCount == 1);
+        bool canMove = (f.block && f.block->useCounter == 1);
         for (usz i = 0; i < f.length; ++i) {
           ArrayDetail::copyOrMove(&dst[i], f.data[i], canMove);
         }
         new (&dst[f.length]) T();
-        nb->_length = f.length + 1;
-        new (&dst[nb->_length]) T();
+        nb->length = f.length + 1;
+        new (&dst[nb->length]) T();
         if (f.block) {
-          if (--f.block->useCount == 0)
+          if (--f.block->useCounter == 0)
             Block::destroy(f.block);
         }
         f.block = nb;
         f.data = nb->get_data();
-        f.length = nb->_length;
+        f.length = nb->length;
         return f.data[idx - f.offset];
       }
       f.data[f.length].~T();
       new (&f.data[f.length]) T();
-      f.block->_length++;
+      f.block->length++;
       f.length++;
       new (&f.data[f.length]) T();
       return f.data[idx - f.offset];
@@ -550,26 +683,26 @@ private:
 
     if (best_pre != -1) {
       Fragment &f = _fragments[best_pre];
-      if (!f.block || f.length + 1 > f.block->capacity || f.block->useCount > 1) {
+      if (!f.block || f.length + 1 > f.block->capacity || f.block->useCounter > 1) {
         usz new_cap = (f.length + 1) * 2;
         if (new_cap < KSEE_ARRAY_MIN_CAP)
           new_cap = KSEE_ARRAY_MIN_CAP;
         Block *nb = Block::allocate(new_cap);
         T *dst = nb->get_data();
         new (&dst[0]) T();
-        bool canMove = (f.block && f.block->useCount == 1);
+        bool canMove = (f.block && f.block->useCounter == 1);
         for (usz i = 0; i < f.length; ++i) {
           ArrayDetail::copyOrMove(&dst[i + 1], f.data[i], canMove);
         }
-        nb->_length = f.length + 1;
-        new (&dst[nb->_length]) T();
+        nb->length = f.length + 1;
+        new (&dst[nb->length]) T();
         if (f.block) {
-          if (--f.block->useCount == 0)
+          if (--f.block->useCounter == 0)
             Block::destroy(f.block);
         }
         f.block = nb;
         f.data = nb->get_data();
-        f.length = nb->_length;
+        f.length = nb->length;
         f.offset--;
         return f.data[0];
       }
@@ -579,7 +712,7 @@ private:
         f.data[i - 1].~T();
       }
       new (&f.data[0]) T();
-      f.block->_length++;
+      f.block->length++;
       f.length++;
       f.offset--;
       new (&f.data[f.length]) T();
@@ -603,28 +736,28 @@ private:
       offset = 0;
       new (&_data[0]) T();
     }
-    if (block->useCount > 1 || _data != block->get_data() ||
-        (_data + _length) != (block->get_data() + block->_length)) {
+    if (block->useCounter > 1 || _data != block->get_data() ||
+        (_data + _length) != (block->get_data() + block->length)) {
       usz old_s = _length;
       usz new_cap = (old_s + 1) * 2;
       if (new_cap < KSEE_ARRAY_MIN_CAP)
         new_cap = KSEE_ARRAY_MIN_CAP;
       Block *nb = Block::allocate(new_cap);
       T *dst = nb->get_data();
-      bool canMove = (block->useCount == 1);
+      bool canMove = (block->useCounter == 1);
       for (usz i = 0; i < old_s; ++i) {
         ArrayDetail::copyOrMove(&dst[i], _data[i], canMove);
       }
       new (&dst[old_s]) T(val);
-      nb->_length = old_s + 1;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s + 1;
+      new (&dst[nb->length]) T();
       destroy();
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
       return;
     }
-    if (block->_length + 1 > block->capacity) {
+    if (block->length + 1 > block->capacity) {
       usz new_cap = block->capacity * 2;
       Block *old = block;
       Block *nb = Block::allocate(new_cap);
@@ -633,16 +766,16 @@ private:
       for (usz i = 0; i < _length; ++i)
         new (&dst[i]) T(Ksee::Move(src[i]));
       new (&dst[_length]) T(val);
-      nb->_length = _length + 1;
-      new (&dst[nb->_length]) T();
+      nb->length = _length + 1;
+      new (&dst[nb->length]) T();
       Block::destroy(old);
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
     } else {
       _data[_length].~T();
       new (&_data[_length]) T(val);
-      block->_length++;
+      block->length++;
       _length++;
       new (&_data[_length]) T();
     }
@@ -679,16 +812,16 @@ public:
       }
       if (f.block) {
 #if defined(__GNUC__) || defined(__clang__)
-        if (__atomic_fetch_sub(&f.block->useCount, 1, __ATOMIC_ACQ_REL) == 1) {
+        if (__atomic_fetch_sub(&f.block->useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
 #else
-        if (--f.block->useCount == 0) {
+        if (--f.block->useCounter == 0) {
 #endif
           Block::destroy(f.block);
         }
       }
     }
 
-    nb->_length = totalLen;
+    nb->length = totalLen;
     new (&dst[totalLen]) T();
 
     delete[] _fragments;
@@ -747,22 +880,23 @@ public:
     if (_fragmentCount > 0) {
       for (usz i = 0; i < _fragmentCount; ++i) {
         if (_fragments[i].block)
-          _fragments[i].block->useCount++;
+          _fragments[i].block->useCounter++;
       }
     } else if (block) {
-      block->useCount++;
+      block->useCounter++;
     }
   }
 
   /** @brief Decrements reference count and destroys internal storage if zero. */
   void destroy() {
+    clearDiffs();
     if (_fragmentCount > 0) {
       for (usz i = 0; i < _fragmentCount; ++i) {
         if (_fragments[i].block) {
 #if defined(__GNUC__) || defined(__clang__)
-          if (__atomic_fetch_sub(&_fragments[i].block->useCount, 1, __ATOMIC_ACQ_REL) == 1) {
+          if (__atomic_fetch_sub(&_fragments[i].block->useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
 #else
-          if (--_fragments[i].block->useCount == 0) {
+          if (--_fragments[i].block->useCounter == 0) {
 #endif
             Block::destroy(_fragments[i].block);
           }
@@ -775,9 +909,9 @@ public:
     }
     if (block) {
 #if defined(__GNUC__) || defined(__clang__)
-      if (__atomic_fetch_sub(&block->useCount, 1, __ATOMIC_ACQ_REL) == 1) {
+      if (__atomic_fetch_sub(&block->useCounter, 1, __ATOMIC_ACQ_REL) == 1) {
 #else
-      if (--block->useCount == 0) {
+      if (--block->useCounter == 0) {
 #endif
         Block::destroy(block);
       }
@@ -804,16 +938,16 @@ public:
         T *src = last.data;
         T *dst = nb->get_data();
         usz toCopy = last.length < cap ? last.length : cap;
-        bool canMove = (last.block->useCount == 1);
+        bool canMove = (last.block->useCounter == 1);
         for (usz i = 0; i < toCopy; ++i) {
           ArrayDetail::copyOrMove(&dst[i], src[i], canMove);
         }
-        nb->_length = toCopy;
-        if (--last.block->useCount == 0)
+        nb->length = toCopy;
+        if (--last.block->useCounter == 0)
           Block::destroy(last.block);
       }
       T *dst = nb->get_data();
-      new (&dst[nb->_length]) T();
+      new (&dst[nb->length]) T();
       last.block = nb;
       last.data = nb->get_data();
       return true;
@@ -827,38 +961,262 @@ public:
       T *src = _data;
       T *dst = nb->get_data();
       usz toCopy = _length < cap ? _length : cap;
-      bool canMove = (block->useCount == 1);
+      bool canMove = (block->useCounter == 1);
       for (usz i = 0; i < toCopy; i++) {
         ArrayDetail::copyOrMove(&dst[i], src[i], canMove);
       }
-      nb->_length = toCopy;
+      nb->length = toCopy;
       destroy();
     }
     T *dst = nb->get_data();
-    new (&dst[nb->_length]) T();
+    new (&dst[nb->length]) T();
     block = nb;
     _data = block->get_data();
-    _length = block->_length;
+    _length = block->length;
     return true;
   }
 
+  void compactDiffs() {
+    if (_diffCount == 0)
+      return;
+    usz baseLen = (_fragmentCount > 0)
+                      ? (_fragments[_fragmentCount - 1].offset + _fragments[_fragmentCount - 1].length)
+                      : _length;
+    usz targetLen = baseLen;
+    for (usz i = 0; i < _diffCount; ++i) {
+      const Diff &d = diffs[i];
+      if (!d.block && d.intendedLength == 0) {
+        if ((usz)d.offset < targetLen)
+          targetLen = (usz)d.offset;
+      } else if ((usz)(d.offset + d.intendedLength) > targetLen) {
+        targetLen = (usz)(d.offset + d.intendedLength);
+      }
+    }
+
+    Block *nb = Block::allocate(targetLen > 0 ? targetLen : 1);
+    T *dst = nb->get_data();
+    for (usz i = 0; i < targetLen; ++i)
+      new (&dst[i]) T();
+
+    usz baseCopy = baseLen < targetLen ? baseLen : targetLen;
+    if constexpr (std::is_copy_constructible<T>::value) {
+      if (_fragmentCount > 0) {
+        for (usz f = 0; f < _fragmentCount; ++f) {
+          const Fragment &frag = _fragments[f];
+          for (usz k = 0; k < frag.length && (frag.offset + k) < baseCopy; ++k) {
+            dst[frag.offset + k].~T();
+            new (&dst[frag.offset + k]) T(frag.data[k]);
+          }
+        }
+      } else if (_data) {
+        for (usz i = 0; i < baseCopy; ++i) {
+          dst[i].~T();
+          new (&dst[i]) T(_data[i]);
+        }
+      }
+
+      for (usz i = 0; i < _diffCount; ++i) {
+        const Diff &d = diffs[i];
+        if (!d.block || !d.block->position || d.intendedLength == 0)
+          continue;
+        const T *src = (const T *)d.block->position;
+        for (u64 k = 0; k < d.intendedLength && (usz)(d.offset + k) < targetLen; ++k) {
+          dst[(usz)(d.offset + k)].~T();
+          new (&dst[(usz)(d.offset + k)]) T(src[k]);
+        }
+      }
+    } else {
+      if (_data) {
+        for (usz i = 0; i < baseCopy; ++i) {
+          dst[i].~T();
+          new (&dst[i]) T(Ksee::Move(_data[i]));
+        }
+      }
+    }
+    nb->length = targetLen;
+
+    // Save diffs temporarily? No, clearDiffs() + destroy old block/fragments safely:
+    clearDiffs();
+    if (_fragmentCount > 0) {
+      for (usz i = 0; i < _fragmentCount; ++i) {
+        if (_fragments[i].block)
+          _fragments[i].block->decrementUse();
+      }
+      delete[] _fragments;
+      _fragments = nullptr;
+      _fragmentCount = 0;
+      _fragmentCap = 0;
+    }
+    if (block) {
+      block->decrementUse();
+      block = nullptr;
+    }
+    block = nb;
+    _data = nb->get_data();
+    _length = targetLen;
+    offset = 0;
+  }
+
+  /** @brief Applies a Diff manually, pruning shadowed older diffs (latest-to-oldest) and auto-compacting. */
+  void apply(const Diff &d) {
+    ensureDiffCap(_diffCount + 1);
+    new (&diffs[_diffCount++]) Diff(d);
+
+    // Scan diffs from latest to oldest; remove any older diff shadowed whole
+    for (long long i = (long long)_diffCount - 2; i >= 0; --i) {
+      u64 uStart = diffs[(usz)i].offset;
+      u64 uEnd = uStart + diffs[(usz)i].intendedLength;
+      if (diffs[(usz)i].block == nullptr && diffs[(usz)i].intendedLength == 0)
+        continue;
+
+      for (long long j = (long long)_diffCount - 1; j > i && uStart < uEnd; --j) {
+        const Diff &newer = diffs[(usz)j];
+        if (!newer.block && newer.intendedLength == 0) {
+          if (newer.offset <= uStart) {
+            uStart = uEnd;
+          } else if (newer.offset < uEnd) {
+            uEnd = newer.offset;
+          }
+        } else if (newer.intendedLength > 0) {
+          u64 jS = newer.offset;
+          u64 jE = jS + newer.intendedLength;
+          if (jS <= uStart && jE >= uEnd) {
+            uStart = uEnd;
+          } else if (jS <= uStart && jE > uStart) {
+            uStart = jE;
+          } else if (jS < uEnd && jE >= uEnd) {
+            uEnd = jS;
+          }
+        }
+      }
+
+      if (uStart >= uEnd) {
+        // Shadowed whole: remove and destroy (decrements its Block::useCounter)
+        for (usz k = (usz)i; k + 1 < _diffCount; ++k)
+          diffs[k] = Ksee::Move(diffs[k + 1]);
+        diffs[_diffCount - 1].~Diff();
+        _diffCount--;
+      }
+    }
+
+    if (!d.block && d.intendedLength == 0) {
+      if (_length > (usz)d.offset)
+        _length = (usz)d.offset;
+    } else if ((usz)(d.offset + d.intendedLength) > _length) {
+      _length = (usz)(d.offset + d.intendedLength);
+    }
+
+    if (_diffCount >= 16)
+      compactDiffs();
+  }
+
+  usz diffCount() const { return _diffCount; }
+
+  /**
+   * @brief Computes minimal, exact Array<Diff> transforming *this into other.
+   *        Trims common prefix/suffix in O(N) and splits unchanged interior runs.
+   */
+  Array<Diff> diff(const Array<T> &other) const {
+    Array<Diff> out;
+    const T *a = data();
+    const T *b = other.data();
+    usz n = size();
+    usz m = other.size();
+
+    usz p = 0;
+    usz minLen = n < m ? n : m;
+    while (p < minLen && a[p] == b[p])
+      p++;
+
+    if (p == n && p == m)
+      return out;
+
+    if (n == m) {
+      usz s = 0;
+      while (p + s < m && a[n - 1 - s] == b[m - 1 - s])
+        s++;
+      usz end = m - s;
+      usz i = p;
+      while (i < end) {
+        while (i < end && a[i] == b[i])
+          i++;
+        if (i >= end)
+          break;
+        usz rStart = i;
+        while (i < end) {
+          if (a[i] != b[i]) {
+            i++;
+          } else {
+            // Only split if unchanged gap is >= 4 elements
+            usz gap = 0;
+            while (i + gap < end && a[i + gap] == b[i + gap] && gap < 4)
+              gap++;
+            if (gap >= 4)
+              break;
+            i += gap;
+          }
+        }
+        usz rLen = i - rStart;
+        Block *blk = Block::allocate(rLen);
+        T *dst = blk->get_data();
+        for (usz k = 0; k < rLen; ++k)
+          new (&dst[k]) T(b[rStart + k]);
+        blk->length = rLen;
+        out.push(Diff(blk, (u64)rStart, (u64)rLen));
+        blk->decrementUse();
+      }
+      return out;
+    }
+
+    if (m < n && p == m) {
+      out.push(Diff(nullptr, (u64)m, 0));
+      return out;
+    }
+
+    usz rLen = m - p;
+    Block *blk = Block::allocate(rLen);
+    T *dst = blk->get_data();
+    for (usz k = 0; k < rLen; ++k)
+      new (&dst[k]) T(b[p + k]);
+    blk->length = rLen;
+    out.push(Diff(blk, (u64)p, (u64)rLen));
+    blk->decrementUse();
+    if (m < n)
+      out.push(Diff(nullptr, (u64)m, 0));
+    return out;
+  }
+
   T *data() {
+    if (_diffCount > 0)
+      compactDiffs();
     if (_fragmentCount > 0)
       flatten();
     return _data;
   }
   const T *data() const {
+    if (_diffCount > 0)
+      const_cast<Array<T>*>(this)->compactDiffs();
     if (_fragmentCount > 0)
       const_cast<Array<T>*>(this)->flatten();
     return _data;
   }
 
   usz size() const {
+    usz sz = _length;
     if (_fragmentCount > 0) {
       const Fragment &last = _fragments[_fragmentCount - 1];
-      return last.offset + last.length;
+      sz = last.offset + last.length;
     }
-    return _length;
+    for (usz i = 0; i < _diffCount; ++i) {
+      const Diff &d = diffs[i];
+      if (!d.block && d.intendedLength == 0) {
+        if ((usz)d.offset < sz)
+          sz = (usz)d.offset;
+      } else if ((usz)(d.offset + d.intendedLength) > sz) {
+        sz = (usz)(d.offset + d.intendedLength);
+      }
+    }
+    return sz;
   }
   usz length() const { return size(); }
   bool isEmpty() const { return size() == 0; }
@@ -869,6 +1227,8 @@ public:
   }
 
   T &operator[](usz idx) {
+    if (_diffCount > 0)
+      compactDiffs();
     if (_fragmentCount == 0) {
       if (_data && idx < _length) {
         return _data[idx];
@@ -878,6 +1238,20 @@ public:
   }
 
   const T &operator[](usz idx) const {
+    if (_diffCount > 0) {
+      for (long long i = (long long)_diffCount - 1; i >= 0; --i) {
+        const Diff &d = diffs[(usz)i];
+        if (!d.block && d.intendedLength == 0) {
+          if (idx >= (usz)d.offset) {
+            static T dummy{};
+            return dummy;
+          }
+        } else if (d.block && d.block->position && idx >= (usz)d.offset &&
+                   (idx - (usz)d.offset) < (usz)d.intendedLength) {
+          return ((const T *)d.block->position)[idx - (usz)d.offset];
+        }
+      }
+    }
     if (_fragmentCount == 0) {
       if (_data && idx < _length) {
         return _data[idx];
@@ -894,6 +1268,9 @@ public:
   }
 
   bool has(usz idx) const {
+    if (_diffCount > 0) {
+      return idx < size();
+    }
     if (_fragmentCount > 0) {
       for (usz k = 0; k < _fragmentCount; ++k) {
         if (_fragments[k].has(idx))
@@ -927,6 +1304,8 @@ public:
   }
 
   void push(const T &val) {
+    if (_diffCount > 0)
+      compactDiffs();
     if (_fragmentCount > 0) {
       pushFragmentElement(_fragmentCount - 1, val);
     } else {
@@ -949,34 +1328,34 @@ public:
       offset = 0;
       new (&_data[0]) T();
     }
-    if (block->useCount > 1 || _data != block->get_data() ||
-        (_data + _length) != (block->get_data() + block->_length) ||
-        (block->_length + count > block->capacity)) {
+    if (block->useCounter > 1 || _data != block->get_data() ||
+        (_data + _length) != (block->get_data() + block->length) ||
+        (block->length + count > block->capacity)) {
       usz old_s = _length;
       usz new_cap = old_s + count;
       if (block && block->capacity < (1ULL << 30) && new_cap < block->capacity * 2) new_cap = block->capacity * 2;
       if (new_cap < KSEE_ARRAY_MIN_CAP) new_cap = KSEE_ARRAY_MIN_CAP;
       Block *nb = Block::allocate(new_cap);
       T *dst = nb->get_data();
-      bool canMove = (block && block->useCount == 1);
+      bool canMove = (block && block->useCounter == 1);
       for (usz i = 0; i < old_s; ++i) {
         ArrayDetail::copyOrMove(&dst[i], _data[i], canMove);
       }
       for (usz i = 0; i < count; ++i)
         new (&dst[old_s + i]) T(vals[i]);
-      nb->_length = old_s + count;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s + count;
+      new (&dst[nb->length]) T();
       destroy();
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
       return;
     }
     for (usz i = 0; i < count; ++i) {
       new (&_data[_length + i]) T(vals[i]);
     }
     _length += count;
-    block->_length = _length;
+    block->length = _length;
     new (&_data[_length]) T();
   }
 
@@ -987,6 +1366,8 @@ public:
   }
 
   T pop() {
+    if (_diffCount > 0)
+      compactDiffs();
     if (size() == 0)
       return T();
     if (_fragmentCount > 0) {
@@ -994,10 +1375,10 @@ public:
       T ret = Ksee::Move(last.data[last.length - 1]);
       last.data[last.length - 1].~T();
       last.length--;
-      last.block->_length--;
+      last.block->length--;
       if (last.length == 0) {
         if (last.block) {
-          if (--last.block->useCount == 0)
+          if (--last.block->useCounter == 0)
             Block::destroy(last.block);
         }
         _fragmentCount--;
@@ -1009,27 +1390,27 @@ public:
       }
       return ret;
     }
-    if (block->useCount > 1 || _data != block->get_data()) {
+    if (block->useCounter > 1 || _data != block->get_data()) {
       usz old_s = _length;
       T ret = _data[old_s - 1];
       Block *nb = Block::allocate(old_s - 1);
       T *dst = nb->get_data();
-      bool canMove = (block && block->useCount == 1);
+      bool canMove = (block && block->useCounter == 1);
       for (usz i = 0; i < old_s - 1; ++i) {
         ArrayDetail::copyOrMove(&dst[i], _data[i], canMove);
       }
-      nb->_length = old_s - 1;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s - 1;
+      new (&dst[nb->length]) T();
       destroy();
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
       return ret;
     }
     T ret = Ksee::Move(_data[_length - 1]);
     _data[_length - 1].~T();
     _length--;
-    block->_length--;
+    block->length--;
     new (&_data[_length]) T();
     return ret;
   }
@@ -1047,35 +1428,35 @@ public:
         _fragments[i].offset++;
       return;
     }
-    if (block && (block->useCount > 1 || _data != block->get_data())) {
+    if (block && (block->useCounter > 1 || _data != block->get_data())) {
       usz old_s = _length;
       Block *nb = Block::allocate(old_s + 1);
       T *dst = nb->get_data();
       new (&dst[0]) T(val);
-      bool canMove = (block->useCount == 1);
+      bool canMove = (block->useCounter == 1);
       for (usz i = 0; i < old_s; ++i) {
         ArrayDetail::copyOrMove(&dst[i + 1], _data[i], canMove);
       }
-      nb->_length = old_s + 1;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s + 1;
+      new (&dst[nb->length]) T();
       destroy();
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
       return;
     }
     if (!block) {
       push(val);
       return;
     }
-    if (block->_length < block->capacity) {
+    if (block->length < block->capacity) {
       _data[_length].~T();
       for (usz i = _length; i > 0; --i) {
         new (&_data[i]) T(Ksee::Move(_data[i - 1]));
         _data[i - 1].~T();
       }
       new (&_data[0]) T(val);
-      block->_length++;
+      block->length++;
       _length++;
       new (&_data[_length]) T();
     } else {
@@ -1087,12 +1468,12 @@ public:
       new (&dst[0]) T(val);
       for (usz i = 0; i < _length; ++i)
         new (&dst[i + 1]) T(Ksee::Move(src[i]));
-      nb->_length = _length + 1;
-      new (&dst[nb->_length]) T();
+      nb->length = _length + 1;
+      new (&dst[nb->length]) T();
       Block::destroy(old);
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
     }
   }
 
@@ -1108,7 +1489,7 @@ public:
       f.offset++;
       if (f.length == 0) {
         if (f.block) {
-          if (--f.block->useCount == 0)
+          if (--f.block->useCounter == 0)
             Block::destroy(f.block);
         }
         for (usz i = 0; i < _fragmentCount - 1; ++i)
@@ -1126,21 +1507,21 @@ public:
       }
       return ret;
     }
-    if (block->useCount > 1) {
+    if (block->useCounter > 1) {
       usz old_s = _length;
       T ret = _data[0];
       Block *nb = Block::allocate(old_s - 1);
       T *dst = nb->get_data();
-      bool canMove = (block->useCount == 1);
+      bool canMove = (block->useCounter == 1);
       for (usz i = 1; i < old_s; ++i) {
         ArrayDetail::copyOrMove(&dst[i - 1], _data[i], canMove);
       }
-      nb->_length = old_s - 1;
-      new (&dst[nb->_length]) T();
+      nb->length = old_s - 1;
+      new (&dst[nb->length]) T();
       destroy();
       block = nb;
       _data = nb->get_data();
-      _length = nb->_length;
+      _length = nb->length;
       return ret;
     }
     T ret = Ksee::Move(_data[0]);
@@ -1176,14 +1557,14 @@ public:
         for (usz k = 0; k < suff_len; ++k)
           new (&suff.data[k]) T(Ksee::Move(f.data[rel + k]));
         suff.length = suff_len;
-        suff.block->_length = suff_len;
+        suff.block->length = suff_len;
         new (&suff.data[suff_len]) T();
         suff.offset = at;
 
         for (usz k = rel; k < f.length; ++k)
           f.data[k].~T();
         f.length = rel;
-        f.block->_length = rel;
+        f.block->length = rel;
         new (&f.data[rel]) T();
 
         insertFragment((usz)i + 1, suff);
@@ -1199,7 +1580,7 @@ public:
       Array sub;
       sub.block = block;
       if (block)
-        block->useCount++;
+        block->useCounter++;
       sub._data = _data + start;
       sub._length = _length - start;
       sub.offset = offset + start;
@@ -1350,6 +1731,8 @@ public:
    * @brief Removes a range of elements and collapses the gap.
    */
   void splice(usz start, usz length) {
+    if (_diffCount > 0)
+      compactDiffs();
     if (length == 0)
       return;
     if (_fragmentCount == 0) {
@@ -1358,7 +1741,7 @@ public:
       if (start + length > _length)
         length = _length - start;
 
-      if (block && block->useCount > 1) {
+      if (block && block->useCounter > 1) {
         allocate(_length);
       }
 
@@ -1371,7 +1754,7 @@ public:
       }
       _length -= length;
       if (block)
-        block->_length = _length;
+        block->length = _length;
       new (&ptr[_length]) T();
       return;
     }
@@ -1395,7 +1778,7 @@ public:
           usz p1_len = start - f_start;
           Fragment p1 = createChunk(f_start, p1_len);
           p1.length = p1_len;
-          p1.block->_length = p1_len;
+          p1.block->length = p1_len;
           for (usz k = 0; k < p1_len; ++k)
             new (&p1.data[k]) T(Ksee::Move(f.data[k]));
           newFrags[newCount++] = p1;
@@ -1404,13 +1787,13 @@ public:
           usz p2_len = f_end - end;
           Fragment p2 = createChunk(start, p2_len);
           p2.length = p2_len;
-          p2.block->_length = p2_len;
+          p2.block->length = p2_len;
           for (usz k = 0; k < p2_len; ++k)
             new (&p2.data[k]) T(Ksee::Move(f.data[(end - f_start) + k]));
           newFrags[newCount++] = p2;
         }
         if (f.block) {
-          if (--f.block->useCount == 0)
+          if (--f.block->useCounter == 0)
             Block::destroy(f.block);
         }
       }
@@ -1460,7 +1843,7 @@ public:
       return res;
     }
     Array<T> cpu;
-    usz count = block->_length;
+    usz count = block->length;
     if (count == 0)
       return cpu;
     cpu.allocate(count);

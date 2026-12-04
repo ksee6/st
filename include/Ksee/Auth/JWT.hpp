@@ -8,17 +8,17 @@
 
 #include "../Ksee.hpp"
 #include "../String.hpp"
-#include "../Tree.hpp"
+#include "../Bough.hpp"
 
 namespace Ksee {
 
 class JWT {
 public:
-    static String seal(const Tree<void> &tree, const String &key = "");
-    static String seal(const Tree<void> *tree, const String &key = "");
+    static String seal(const Bough &bough, const String &key = "");
+    static String seal(const Bough *bough, const String &key = "");
     static String seal(const String &jsonPayload, const String &key = "");
 
-    static Tree<void> open(const String &token, const String &key = "");
+    static Bough open(const String &token, const String &key = "");
     static bool verify(const String &token, const String &key = "");
 };
 

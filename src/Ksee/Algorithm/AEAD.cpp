@@ -29,7 +29,51 @@ static inline void store64_le(u8 *p, u64 v) {
   p[7] = (u8)(v >> 56);
 }
 
+#if defined(__SIZEOF_INT128__)
 typedef unsigned __int128 poly128;
+#else
+struct poly128 {
+  u64 lo = 0;
+  u64 hi = 0;
+  constexpr poly128() = default;
+  constexpr poly128(u64 l) : lo(l), hi(0) {}
+  constexpr poly128(u64 h, u64 l) : lo(h), hi(l) {}
+
+  explicit operator u64() const { return lo; }
+
+  poly128 operator+(const poly128 &o) const {
+    u64 l = lo + o.lo;
+    u64 h = hi + o.hi + (l < lo ? 1 : 0);
+    return poly128(h, l);
+  }
+  poly128 operator+(u64 o) const {
+    u64 l = lo + o;
+    u64 h = hi + (l < lo ? 1 : 0);
+    return poly128(h, l);
+  }
+  poly128 operator*(u64 o) const {
+    u64 a_lo = (u32)lo, a_hi = lo >> 32;
+    u64 b_lo = (u32)o, b_hi = o >> 32;
+    u64 p0 = a_lo * b_lo;
+    u64 p1 = a_lo * b_hi;
+    u64 p2 = a_hi * b_lo;
+    u64 p3 = a_hi * b_hi;
+    u64 mid = p1 + (p0 >> 32) + (u32)p2;
+    u64 p_lo = (p0 & 0xFFFFFFFFULL) | (mid << 32);
+    u64 p_hi = p3 + (mid >> 32) + (p2 >> 32) + hi * o;
+    return poly128(p_hi, p_lo);
+  }
+  poly128 operator>>(int shift) const {
+    if (shift == 64) return poly128(0, hi);
+    if (shift == 2) return poly128(hi >> 2, (lo >> 2) | (hi << 62));
+    if (shift > 64) return poly128(0, hi >> (shift - 64));
+    return poly128(hi >> shift, (lo >> shift) | (hi << (64 - shift)));
+  }
+  poly128 operator&(u64 mask) const {
+    return poly128(0, lo & mask);
+  }
+};
+#endif
 
 void poly1305_auth(u8 tag[16], const u8 *msg, usz len, const u8 key[32]) {
   u64 r0 = load64_le(key) & 0x0ffffffc0fffffffULL;

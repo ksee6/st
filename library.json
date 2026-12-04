@@ -1,41 +1,34 @@
 {
   "name": "standard",
-  "version": "0.0.1",
-  "description": "Ksee's standard, a repository that contains high efficiency code and types, that are used a lot in a varity of projects.",
-  "keywords": [
-    "regex",
-    "array",
-    "standard",
-    "math",
-    "terminal",
-    "string",
-    "filesystem",
-    "path",
-    "yaml",
-    "json",
-    "trig",
-    "debug"
-  ],
+  "version": "1.0.0",
+  "description": "Ksee Standard Core Library",
+  "keywords": "ksee, standard, algorithms, containers, crypto, comms",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ksee6/standard.git"
+    "url": "https://github.com/ksee6/standard"
   },
-  "authors": [
-    {
-      "name": "Abderrahmene Merzoug (ksee6)"
-    }
-  ],
-  "license": "Apache-2.0",
   "frameworks": "*",
   "platforms": "*",
   "headers": [
-    "include"
+    "Ksee/Ksee.hpp",
+    "Ksee/String.hpp",
+    "Ksee/Array.hpp",
+    "Ksee/Map.hpp",
+    "Ksee/Tree.hpp",
+    "Ksee/Comms/Band.hpp",
+    "Ksee/Comms/Packet.hpp"
   ],
   "build": {
+    "includeDir": "include",
+    "srcDir": "src",
+    "srcFilter": [
+      "+<*>",
+      "+<Ksee/**/*.cpp>",
+      "-<tests/**>"
+    ],
     "flags": [
-      "-Iinclude",
-      "-std=c++17",
-      "-O3"
+      "-std=gnu++17",
+      "-frtti"
     ]
   }
 }

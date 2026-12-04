@@ -26,10 +26,6 @@ public:
     Path(const Array<String> &other);
     Path(Array<String> &&other) noexcept;
     Path(const Array<u32> &parts);
-#if defined(KSEE_HAS_STD_INITIALIZER_LIST)
-    Path(std::initializer_list<String> list);
-    Path(std::initializer_list<const char*> list);
-#endif
 
     Path &operator=(const Path &other) = default;
     Path &operator=(Path &&other) noexcept = default;
@@ -38,30 +34,36 @@ public:
 
     // Static constants
     static const Path Back;
-    static const Path Control;
     static const Path Self;
-    static const Path IPv4;
-    static const Path IPv6;
-    static const Path Ipv4;
-    static const Path Ipv6;
 
     // Type / Mode checks
-    bool isControl() const;
     bool isBack() const;
     bool isSelf() const;
-    bool isIPv4() const;
-    bool isIpv4() const { return isIPv4(); }
-    bool isIPv6() const;
-    bool isIpv6() const { return isIPv6(); }
     bool isRoot() const;
-
-    // Network getters
-    Array<u8> ipv4() const;
-    Array<u8> ipv6() const;
-    u16 port() const;
 
     // Common path computation with wildcard support (* and **)
     Path common(const Path &other) const;
+
+    // Wildcard capture matching (* and ** in this path against other)
+    Array<String> match(const Path &other) const;
+
+    // Inline predicate / query-op helpers on the last segment (e.g. "node?k=v&k2>3")
+    String get(const String &key) const;
+    bool has(const String &key) const;
+    String op(const String &key) const;
+    void set(const String &key, const String &value, const String &opStr = "=");
+
+    // Range & index helpers on the last segment (e.g. "...[from:to]", "...[x:]", "...[:x]", "...[x]", "...[]")
+    bool hasRangeFrom() const;
+    usz rangeFrom() const;
+    bool hasRangeTo() const;
+    usz rangeTo() const;
+    bool hasPos() const;
+    usz pos() const;
+    bool hasPosAppend() const;
+    bool hasRange() const { return hasRangeFrom() || hasRangeTo() || hasPos() || hasPosAppend(); }
+    Path stripRange() const;
+    String name() const;
 
     // Serialization
     String toString() const;

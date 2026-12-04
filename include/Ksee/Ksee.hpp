@@ -8,6 +8,7 @@
 
 #if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
 #include <time.h>
+#include <pthread.h>
 #endif
 
 #ifdef __KERNEL__
@@ -57,6 +58,7 @@ using u64 = unsigned long long;
 using i64 = long long;
 
 using byte = bool;
+using bit = bool;
 
 // -------------------------------------------------------------------------
 // Fixed-width Byte Array Types (128-bit, 256-bit, 512-bit)
@@ -220,6 +222,7 @@ struct u512 {
 
 using f32 = float;
 using f64 = double;
+using Number = f64;
 
 static constexpr decltype(nullptr) null = nullptr;
 
@@ -568,6 +571,198 @@ S serialize(const T &obj);
 
 template <typename T, typename S = String>
 T deserialize(const S &s, usz &at);
+
+// -------------------------------------------------------------------------
+// Additional Pure-Ksee Type Traits
+// -------------------------------------------------------------------------
+
+template <typename... Ts> struct MakeVoid { using Type = void; };
+template <typename... Ts> using VoidT = typename MakeVoid<Ts...>::Type;
+
+template <bool V> struct BoolConstant { static constexpr bool Value = V; };
+using TrueType = BoolConstant<true>;
+using FalseType = BoolConstant<false>;
+
+template <typename T> struct IsFloatingPointHelper { static constexpr bool Value = false; };
+template <> struct IsFloatingPointHelper<float> { static constexpr bool Value = true; };
+template <> struct IsFloatingPointHelper<double> { static constexpr bool Value = true; };
+template <> struct IsFloatingPointHelper<long double> { static constexpr bool Value = true; };
+template <typename T> struct IsFloatingPoint {
+  static constexpr bool Value = IsFloatingPointHelper<typename Decay<T>::Type>::Value;
+};
+
+template <typename T> struct IsSignedHelper { static constexpr bool Value = false; };
+template <> struct IsSignedHelper<signed char> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<short> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<int> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<long> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<long long> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<float> { static constexpr bool Value = true; };
+template <> struct IsSignedHelper<double> { static constexpr bool Value = true; };
+template <typename T> struct IsSigned {
+  static constexpr bool Value = IsSignedHelper<typename Decay<T>::Type>::Value;
+};
+
+template <typename T> struct IsArrayType { static constexpr bool Value = false; };
+template <typename T> struct IsArrayType<T[]> { static constexpr bool Value = true; };
+template <typename T, usz N> struct IsArrayType<T[N]> { static constexpr bool Value = true; };
+
+template <typename T, typename Arg>
+struct IsConstructible1 {
+private:
+  template <typename U> static auto test(int) -> decltype(U(DeclVal<Arg>()), char());
+  template <typename U> static long test(...);
+public:
+  static constexpr bool Value = sizeof(test<T>(0)) == sizeof(char);
+};
+
+// -------------------------------------------------------------------------
+// Pure-Ksee O(N log N) Introsort
+// -------------------------------------------------------------------------
+
+template <typename T, typename Cmp>
+inline void insertionSortRange(T *data, usz lo, usz hi, Cmp cmp) {
+  for (usz i = lo + 1; i < hi; ++i) {
+    T key = Ksee::Move(data[i]);
+    usz j = i;
+    while (j > lo && cmp(key, data[j - 1])) {
+      data[j] = Ksee::Move(data[j - 1]);
+      j--;
+    }
+    data[j] = Ksee::Move(key);
+  }
+}
+
+template <typename T, typename Cmp>
+inline void siftDownRange(T *data, usz lo, usz n, usz root, Cmp cmp) {
+  while (true) {
+    usz left = 2 * root + 1;
+    if (left >= n) break;
+    usz best = root;
+    if (cmp(data[lo + best], data[lo + left])) best = left;
+    usz right = left + 1;
+    if (right < n && cmp(data[lo + best], data[lo + right])) best = right;
+    if (best == root) break;
+    Ksee::Swap(data[lo + root], data[lo + best]);
+    root = best;
+  }
+}
+
+template <typename T, typename Cmp>
+inline void heapSortRange(T *data, usz lo, usz hi, Cmp cmp) {
+  usz n = hi - lo;
+  if (n <= 1) return;
+  for (usz i = n / 2; i > 0; --i) {
+    siftDownRange(data, lo, n, i - 1, cmp);
+  }
+  for (usz end = n - 1; end > 0; --end) {
+    Ksee::Swap(data[lo], data[lo + end]);
+    siftDownRange(data, lo, end, 0, cmp);
+  }
+}
+
+template <typename T, typename Cmp>
+inline void introSortImpl(T *data, usz lo, usz hi, int depthLimit, Cmp cmp) {
+  while (hi - lo > 16) {
+    if (depthLimit == 0) {
+      heapSortRange(data, lo, hi, cmp);
+      return;
+    }
+    depthLimit--;
+    usz mid = lo + (hi - lo) / 2;
+    if (cmp(data[mid], data[lo])) Ksee::Swap(data[mid], data[lo]);
+    if (cmp(data[hi - 1], data[lo])) Ksee::Swap(data[hi - 1], data[lo]);
+    if (cmp(data[hi - 1], data[mid])) Ksee::Swap(data[hi - 1], data[mid]);
+    Ksee::Swap(data[mid], data[hi - 1]);
+    const T &pivot = data[hi - 1];
+    usz i = lo;
+    for (usz j = lo; j + 1 < hi; ++j) {
+      if (cmp(data[j], pivot)) {
+        Ksee::Swap(data[i], data[j]);
+        i++;
+      }
+    }
+    Ksee::Swap(data[i], data[hi - 1]);
+    if (i - lo < hi - (i + 1)) {
+      introSortImpl(data, lo, i, depthLimit, cmp);
+      lo = i + 1;
+    } else {
+      introSortImpl(data, i + 1, hi, depthLimit, cmp);
+      hi = i;
+    }
+  }
+  insertionSortRange(data, lo, hi, cmp);
+}
+
+template <typename T, typename Cmp>
+inline void sort(T *data, usz count, Cmp cmp) {
+  if (!data || count <= 1) return;
+  int depthLimit = 0;
+  for (usz n = count; n > 1; n >>= 1) depthLimit += 2;
+  introSortImpl(data, 0, count, depthLimit, cmp);
+}
+
+// -------------------------------------------------------------------------
+// Pure-Ksee Reader/Writer Lock (pthread_rwlock_t on POSIX)
+// -------------------------------------------------------------------------
+
+class RwLock {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+  mutable pthread_rwlock_t _rw;
+#endif
+public:
+  RwLock() {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_init(&_rw, nullptr);
+#endif
+  }
+  ~RwLock() {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_destroy(&_rw);
+#endif
+  }
+  RwLock(const RwLock &) = delete;
+  RwLock &operator=(const RwLock &) = delete;
+
+  void lockRead() const {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_rdlock(&_rw);
+#endif
+  }
+  void unlockRead() const {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_unlock(&_rw);
+#endif
+  }
+  void lockWrite() const {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_wrlock(&_rw);
+#endif
+  }
+  void unlockWrite() const {
+#if !defined(__KERNEL__) && !defined(KSEE_NO_STD) && !defined(MECA_EMBEDDED)
+    pthread_rwlock_unlock(&_rw);
+#endif
+  }
+};
+
+class ReadGuard {
+  const RwLock &_lock;
+public:
+  explicit ReadGuard(const RwLock &l) : _lock(l) { _lock.lockRead(); }
+  ~ReadGuard() { _lock.unlockRead(); }
+  ReadGuard(const ReadGuard &) = delete;
+  ReadGuard &operator=(const ReadGuard &) = delete;
+};
+
+class WriteGuard {
+  const RwLock &_lock;
+public:
+  explicit WriteGuard(const RwLock &l) : _lock(l) { _lock.lockWrite(); }
+  ~WriteGuard() { _lock.unlockWrite(); }
+  WriteGuard(const WriteGuard &) = delete;
+  WriteGuard &operator=(const WriteGuard &) = delete;
+};
 
 } // namespace Ksee
 

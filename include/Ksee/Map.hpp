@@ -89,7 +89,7 @@ private:
       new (&buckets._data[i]) MapEntry<K, V>();
     buckets._length = newCap;
     if (buckets.block)
-      buckets.block->_length = newCap;
+      buckets.block->length = newCap;
     capacity = newCap;
     mask = newCap - 1;
     threshold = (newCap * 85) / 100;
