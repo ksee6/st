@@ -298,12 +298,13 @@ bool Bough::dispatchSetHandlers(Path &targetPath, Bough &val, Bough &state) cons
         bool redirected = false;
         for (usz m = 0; m < matches.size(); ++m) {
             Path before = targetPath;
-            if (boughSetHandlers[matches[m].idx].fn(targetPath, val, state)) {
-                return true;
-            }
+            bool handled = boughSetHandlers[matches[m].idx].fn(targetPath, val, state);
             if (targetPath != before) {
                 redirected = true;
                 break;
+            }
+            if (handled) {
+                return true;
             }
         }
         if (!redirected) break;
@@ -330,7 +331,12 @@ bool Bough::tryResolveReadHandler(Path &targetPath, Bough &out, Bough &state) co
         bool redirected = false;
         for (usz m = 0; m < matches.size(); ++m) {
             Path before = targetPath;
-            if (boughGetHandlers[matches[m].idx].fn(targetPath, out, state)) {
+            bool handled = boughGetHandlers[matches[m].idx].fn(targetPath, out, state);
+            if (targetPath != before) {
+                redirected = true;
+                break;
+            }
+            if (handled) {
                 if (out.path.isEmpty()) {
                     String nm = targetPath.name();
                     if (!nm.isEmpty()) out.path = Path(nm);
@@ -344,10 +350,6 @@ bool Bough::tryResolveReadHandler(Path &targetPath, Bough &out, Bough &state) co
                 }
                 out.parent = realPar;
                 return true;
-            }
-            if (targetPath != before) {
-                redirected = true;
-                break;
             }
         }
         if (!redirected) break;
