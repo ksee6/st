@@ -9,7 +9,6 @@
 #include <string.h>
 
 namespace Record {
-namespace Algorithm {
 
 // =============================================================================
 // DEFLATE / INFLATE Specification Tables & Constants
@@ -968,5 +967,4 @@ String deflate(const String &input, i32 level) {
     return out;
 }
 
-} // namespace Algorithm
 } // namespace Record

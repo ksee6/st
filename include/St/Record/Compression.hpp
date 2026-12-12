@@ -12,7 +12,6 @@
 #include "String.hpp"
 
 namespace Record {
-namespace Algorithm {
 
 /**
  * @brief Compresses input string using DEFLATE with Dynamic Huffman and LZ77.
@@ -31,7 +30,6 @@ String deflate(const String &input, i32 level = 6);
  */
 String inflate(const String &input);
 
-} // namespace Algorithm
 } // namespace Record
 
 #endif // ST_ALGORITHM_COMPRESSION_HPP
