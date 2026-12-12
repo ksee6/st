@@ -1,29 +1,37 @@
 {
-  "name": "standard",
+  "name": "st",
   "version": "1.0.0",
-  "description": "Ksee Standard Core Library",
-  "keywords": "ksee, standard, algorithms, containers, crypto, comms",
+  "description": "St Standard Core Library",
+  "keywords": "st, standard, algorithms, containers, crypto, comms",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ksee6/standard"
+    "url": "https://github.com/ksee6/st"
   },
   "frameworks": "*",
   "platforms": "*",
   "headers": [
-    "Ksee/Ksee.hpp",
-    "Ksee/String.hpp",
-    "Ksee/Array.hpp",
-    "Ksee/Map.hpp",
-    "Ksee/Tree.hpp",
-    "Ksee/Comms/Band.hpp",
-    "Ksee/Comms/Packet.hpp"
+    "St/St.hpp",
+    "St/Record/String.hpp",
+    "St/Record/Array.hpp",
+    "St/Record/Set.hpp",
+    "St/Record/Bough.hpp",
+    "St/Record/Petrify.hpp",
+    "St/Record/Yaml.hpp",
+    "St/Harmony/Band.hpp",
+    "St/Harmony/Packet.hpp",
+    "St/Harmony/Handler.hpp",
+    "St/Harmony/Lines.hpp",
+    "St/Reason/Transform.hpp",
+    "St/Reason/Tensor.hpp",
+    "St/Reason/Range.hpp",
+    "St/Reason/Time.hpp"
   ],
   "build": {
     "includeDir": "include",
     "srcDir": "src",
     "srcFilter": [
       "+<*>",
-      "+<Ksee/**/*.cpp>",
+      "+<St/**/*.cpp>",
       "-<tests/**>"
     ],
     "flags": [

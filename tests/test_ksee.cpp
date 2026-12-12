@@ -2,45 +2,42 @@
 #include <stdio.h>
 #include <thread>
 #include <string.h>
-#include "../include/Ksee/Ksee.hpp"
-#include "../include/Ksee/Func.hpp"
-#include "../include/Ksee/Iterator.hpp"
-#include "../include/Ksee/Array.hpp"
-#include "../include/Ksee/String.hpp"
-#include "../include/Ksee/Set.hpp"
-#include "../include/Ksee/Map.hpp"
-#include "../include/Ksee/Time.hpp"
-#include "../include/Ksee/ID.hpp"
-#include "../include/Ksee/Path.hpp"
-#include "../include/Ksee/Tree.hpp"
-#include "../include/Ksee/Comms/Packet.hpp"
-#include "../include/Ksee/Comms/Band.hpp"
-#include "../include/Ksee/Algorithm/Hash.hpp"
-#include "../include/Ksee/Algorithm/SHA.hpp"
-#include "../include/Ksee/Algorithm/Chacha.hpp"
-#include "../include/Ksee/Algorithm/AEAD.hpp"
-#include "../include/Ksee/Algorithm/ECC.hpp"
-#include "../include/Ksee/Algorithm/Password.hpp"
-#include "../include/Ksee/Auth/JWT.hpp"
-#include "../include/Ksee/Auth/Writ.hpp"
-#include "../include/Ksee/Regex.hpp"
-#include "../include/Ksee/Algorithm/Compression.hpp"
-#include "../include/Ksee/Terminal/Color.hpp"
-#include "../include/Ksee/Terminal/Box.hpp"
-#include "../include/Ksee/Terminal/Command.hpp"
-#include "../include/Ksee/Math/Trig.hpp"
-#include "../include/Ksee/Math/Vec.hpp"
-#include "../include/Ksee/Math/Matrix.hpp"
-#include "../include/Ksee/Math/Quaternion.hpp"
-#include "../include/Ksee/Math/Transform.hpp"
-#include "../include/Ksee/Math/Stats.hpp"
-#include "../include/Ksee/Math/Random.hpp"
-#include "../include/Ksee/Math/Interval.hpp"
-#include "../include/Ksee/Debug.hpp"
-#include "../include/Ksee/Filesystem.hpp"
-#include "../include/Ksee/Base32.hpp"
+#include "../include/St/St.hpp"
+#include "../include/St/Record/Func.hpp"
+#include "../include/St/Record/Iterator.hpp"
+#include "../include/St/Record/Array.hpp"
+#include "../include/St/Record/String.hpp"
+#include "../include/St/Record/Set.hpp"
+#include "../include/St/Reason/Time.hpp"
+#include "../include/St/Record/ID.hpp"
+#include "../include/St/Record/Bough.hpp"
+#include "../include/St/Record/Yaml.hpp"
+#include "../include/St/Record/Petrify.hpp"
+#include "../include/St/Harmony/Packet.hpp"
+#include "../include/St/Harmony/Band.hpp"
+#include "../include/St/Harmony/Handler.hpp"
+#include "../include/St/Harmony/Lines.hpp"
+#include "../include/St/Record/Hash.hpp"
+#include "../include/St/Record/Crypt.hpp"
+#include "../include/St/Record/Elliptic.hpp"
+#include "../include/St/Record/Password.hpp"
+#include "../include/St/Norm/JWT.hpp"
+#include "../include/St/Norm/Writ.hpp"
+#include "../include/St/Record/Regex.hpp"
+#include "../include/St/Record/Compression.hpp"
+#include "../include/St/Record/Terminal.hpp"
+#include "../include/St/Record/Command.hpp"
+#include "../include/St/Reason/Transform.hpp"
+#include "../include/St/Reason/Tensor.hpp"
+#include "../include/St/Reason/Range.hpp"
+#include "../include/St/Record/Debug.hpp"
+#include "../include/St/Record/Filesystem.hpp"
+#include "../include/St/Record/Base32.hpp"
 
-using namespace Ksee;
+using namespace Record;
+using namespace Harmony;
+using namespace Reason;
+using namespace Norm;
 
 static void test_types() {
     printf("[TEST] Types...\n");
@@ -48,8 +45,8 @@ static void test_types() {
     u64 n1 = nanos();
     assert(t1 >= 0);
     assert(n1 > 0);
-    u32 r1 = Ksee::random();
-    u32 r2 = Ksee::random();
+    u32 r1 = ::random32();
+    u32 r2 = ::random32();
     assert(r1 != 0 || r2 != 0);
 
     u8 buf[16];
@@ -161,7 +158,7 @@ static void test_sparse_set_map() {
     assert(flat[52] == 202);
     assert(sp.fragmentCount() == 1); // Now single contiguous block
 
-    // 2. Set backed by Map<T, bool>
+    // 2. Set backed by Set<T, bool>
     Set<String> set;
     set.add("apple");
     set.add("banana");
@@ -180,12 +177,20 @@ static void test_sparse_set_map() {
     }
     assert(count == 2);
 
-    // Invertible set / complement (~set)
+    // Invertible set / complement (~set), .inverse, and false auto-removal
     Set<String> blacklist;
     blacklist.add("banned_user");
+    blacklist["temp_user"] = true;
+    assert(blacklist.has("temp_user"));
+    blacklist["temp_user"] = false;
+    assert(!blacklist.has("temp_user"));
+
     Set<String> whitelist = ~blacklist;
+    assert(whitelist.inverse == true);
     assert(whitelist.has("regular_user") == true);
+    assert(whitelist.get("regular_user") != nullptr);
     assert(whitelist.has("banned_user") == false);
+    assert(whitelist.get("banned_user") == nullptr);
     assert(whitelist("regular_user") == true);
     assert(whitelist("banned_user") == false);
 
@@ -200,7 +205,7 @@ static void test_sparse_set_map() {
     assert(sDiff.has("A") && !sDiff.has("B"));
 
     // 3. Map (Robin Hood hash map with odd & even bucket distribution)
-    Map<String, int> map;
+    Set<String, int> map;
     map.put("first", 1);
     map.put("second", 2);
     assert(map.has("first"));
@@ -213,7 +218,7 @@ static void test_sparse_set_map() {
     assert(map.size() == 3);
 
     // Map copy constructor
-    Map<String, int> mapCopy = map;
+    Set<String, int> mapCopy = map;
     assert(mapCopy.size() == 3);
     assert(*mapCopy.get("first") == 1);
     assert(*mapCopy.get("third") == 3);
@@ -422,8 +427,8 @@ static void test_path() {
 }
 
 static void test_tree() {
-    printf("[TEST] Tree...\n");
-    Tree root;
+    printf("[TEST] Bough...\n");
+    Bough root;
     assert(root.isNull());
 
     root["users"]["alice"] = String("admin");
@@ -433,7 +438,7 @@ static void test_tree() {
     assert(root.has("users"));
     assert(root.has("users/alice"));
 
-    Tree* aliceNode = root.findNode("users/alice");
+    Bough* aliceNode = root.findNode("users/alice");
     assert(aliceNode != nullptr);
     assert(aliceNode->hasValue());
     BoughString* aliceTyped = dynamic_cast<BoughString*>(aliceNode);
@@ -446,7 +451,7 @@ static void test_tree() {
     assert(!root.has("users/bob"));
 
     // Serialization & compact encoding tests
-    Tree serialRoot;
+    Bough serialRoot;
     serialRoot["settings"]["active"] = true;
     serialRoot["settings"]["count"] = 42;
     serialRoot["settings"]["ratio"] = 3.14;
@@ -455,8 +460,8 @@ static void test_tree() {
     String enc = serialRoot.toString();
     assert(!enc.isEmpty());
 
-    // Decode via constructor Tree(String)
-    Tree restored(enc);
+    // Decode via constructor Bough(String)
+    Bough restored(enc);
     assert(restored["settings"]["active"].asBool() == true);
     assert(restored["settings"]["count"].as<int>() == 42);
     assert(restored["settings"]["name"].asString() == "test-tree");
@@ -465,12 +470,12 @@ static void test_tree() {
 
     // Decode via parseMany
     String combined = serialRoot.toString() + serialRoot.toString();
-    Array<Tree> many = Tree::parseMany(combined);
+    Array<Bough> many = Bough::parseMany(combined);
     assert(many.size() == 2);
     assert(many[0]["settings"]["name"].asString() == "test-tree");
     assert(many[1]["settings"]["count"].as<int>() == 42);
 
-    printf("  PASS: Tree\n");
+    printf("  PASS: Bough\n");
 }
 
 static void test_standard_trees_and_petrify() {
@@ -526,7 +531,7 @@ static void test_standard_trees_and_petrify() {
     BoughString customStr(Path("id"), "abc-123");
     customStr.type = "UUID";
     String pCustomStr = petrify(customStr);
-    Bough hCustomStr;
+    BoughString hCustomStr;
     assert(hydrate(pCustomStr, hCustomStr));
     assert(hCustomStr.builtinType == (u8)Bough::BuiltinType::String);
     assert(hCustomStr.type == "UUID");
@@ -535,7 +540,7 @@ static void test_standard_trees_and_petrify() {
     // Default matching type name is omitted by Petrify
     BoughString defaultStr(Path("k"), "v");
     defaultStr.type = "String";
-    Bough hDefaultStr;
+    BoughString hDefaultStr;
     assert(hydrate(petrify(defaultStr), hDefaultStr));
     assert(hDefaultStr.builtinType == (u8)Bough::BuiltinType::String);
     assert(hDefaultStr.type.isEmpty());
@@ -609,8 +614,8 @@ static void test_standard_trees_and_petrify() {
     assert(hydCustom["x"].asNumber() == 10.0);
     assert(hydCustom["y"].asNumber() == 20.0);
 
-    // 7. Petrified Tree: bitpacking and roundtrip fidelity
-    Tree petrifyTarget;
+    // 7. Petrified Bough: bitpacking and roundtrip fidelity
+    Bough petrifyTarget;
     petrifyTarget["id"] = 1001;
     petrifyTarget["flag"] = true;
     petrifyTarget["score"] = 99.5;
@@ -621,7 +626,7 @@ static void test_standard_trees_and_petrify() {
     String petrifiedData = petrify(petrifyTarget);
     assert(!petrifiedData.isEmpty());
 
-    Tree hydratedTree;
+    Bough hydratedTree;
     bool hydOk = hydrate(petrifiedData, hydratedTree);
     assert(hydOk);
     assert(hydratedTree["id"].asInt() == 1001);
@@ -637,19 +642,19 @@ static void test_standard_trees_and_petrify() {
     // Petrified binary is significantly more compact than raw JSON
     assert(petrifiedData.size() < jsonRepr.size());
 
-    printf("  PASS: Standard Trees, Custom Typs, YAML/JSON Parser, and Petrified Tree\n");
+    printf("  PASS: Standard Trees, Custom Typs, YAML/JSON Parser, and Petrified Bough\n");
 }
 
 static void test_writ() {
     printf("[TEST] Writ (Auth/Writ, PKI, Chains of Trust, Masking)...\n");
 
     // 1. Canonical hash determinism and sorting
-    Tree w1;
+    Bough w1;
     w1["public"] = "12345678901234567890123456789012";
     w1["name"] = "writ-one";
     w1["created"] = 1000;
 
-    Tree w2;
+    Bough w2;
     // Inserted in different order
     w2["created"] = 1000;
     w2["public"] = "12345678901234567890123456789012";
@@ -676,10 +681,10 @@ static void test_writ() {
     assert(!w1.has("hash"));
 
     // 3. Vouching with Ed25519
-    EdKeypair rootKp = EdKeypair::generate();
-    EdKeypair leafKp = EdKeypair::generate();
+    Keypair rootKp = Keypair::generate();
+    Keypair leafKp = Keypair::generate();
 
-    Tree leafWrit;
+    Bough leafWrit;
     leafWrit["public"] = leafKp.publicKey().asString();
     leafWrit["name"] = "leaf";
     leafWrit["created"] = 500;
@@ -693,7 +698,7 @@ static void test_writ() {
     assert(Writ::canonicalHash(leafWrit) == Writ::canonicalHash(leafWrit));
 
     // 4. Validate direct trust
-    Array<Tree> pool;
+    Array<Bough> pool;
     pool.push(leafWrit);
 
     Array<String> roots;
@@ -716,16 +721,16 @@ static void test_writ() {
     assert(noTimeChains.size() == 1);
 
     // 5. Multi-hop delegation chain: Root -> Admin -> Worker
-    EdKeypair adminKp = EdKeypair::generate();
-    EdKeypair workerKp = EdKeypair::generate();
+    Keypair adminKp = Keypair::generate();
+    Keypair workerKp = Keypair::generate();
 
-    Tree adminWrit;
+    Bough adminWrit;
     adminWrit["public"] = adminKp.publicKey().asString();
     adminWrit["name"] = "admin";
     adminWrit["perm"]["cluster/*"] = 20;
     Writ::vouch(rootKp, adminWrit);
 
-    Tree workerWrit;
+    Bough workerWrit;
     workerWrit["public"] = workerKp.publicKey().asString();
     workerWrit["name"] = "worker";
     workerWrit["perm"]["cluster/node1"] = 15;
@@ -733,7 +738,7 @@ static void test_writ() {
     workerWrit["perm"]["outside/*"] = 5; // outside parent scope
     Writ::vouch(adminKp, workerWrit);
 
-    Array<Tree> chainPool;
+    Array<Bough> chainPool;
     chainPool.push(adminWrit);
     chainPool.push(workerWrit);
 
@@ -769,29 +774,29 @@ static void test_writ() {
         }
         return res[bestIdx];
     };
-    Tree effective = Writ::mask(multiChains[0]);
+    Bough effective = Writ::mask(multiChains[0]);
     // cluster/node1 was reduced to 15 (min(20, 15) = 15)
-    Tree* n1 = pickBest(effective, "cluster/node1");
+    Bough* n1 = pickBest(effective, "cluster/node1");
     assert(n1 != nullptr);
     assert((int)n1->asNumber() == 15);
 
     // cluster/unauthorized was clamped to parent limit of 20
-    Tree* unauth = pickBest(effective, "cluster/unauthorized");
+    Bough* unauth = pickBest(effective, "cluster/unauthorized");
     assert(unauth != nullptr);
     assert((int)unauth->asNumber() == 20);
 
     // outside/* was outside parent's allowed rules, masked to 0
-    Tree* out = pickBest(effective, "outside/foo");
+    Bough* out = pickBest(effective, "outside/foo");
     assert(out != nullptr);
     assert((int)out->asNumber() == 0);
 
     // 7. Symmetric authentication by root secret
-    Tree secretWrit;
+    Bough secretWrit;
     secretWrit["public"] = workerKp.publicKey().asString();
     secretWrit["name"] = "backend-service";
     Writ::hash("shared-backend-secret", secretWrit);
 
-    Array<Tree> symPool;
+    Array<Bough> symPool;
     symPool.push(secretWrit);
 
     Array<String> symRoots;
@@ -828,8 +833,8 @@ static void test_algorithm() {
     u64 nonce = 12345ULL;
     String plain = "Secret message to encrypt";
 
-    // Test crypt and chacha block
-    u512 block512 = chacha(k256, nonce, 12);
+    // Test crypt and keystream block
+    u512 block512 = cryptKeystream(k256, nonce, 12);
     assert(block512.size() == 64);
     assert(!block512.isNil());
 
@@ -837,18 +842,9 @@ static void test_algorithm() {
     String decrypted = crypt(cipher, k256, nonce, 12);
     assert(decrypted == plain);
 
-    // Also test convenience wrapper chacha
-    String cipher2 = chacha(plain, key, nonce, 12);
+    // Also test convenience wrapper crypt(String, String, ...)
+    String cipher2 = crypt(plain, key, nonce, 12);
     assert(cipher2 == cipher);
-
-    AEAD aeadInput;
-    aeadInput.text = plain;
-    aeadInput.header = "HeaderData";
-    AEAD sealed = seal(aeadInput, k256, nonce, 12);
-    assert(sealed.hash.size() == 16);
-
-    AEAD opened = openSeal(sealed, k256, nonce, 12);
-    assert(opened.text == plain);
 
     XKeypair x1 = XKeypair::generate();
     XKeypair x2 = XKeypair::generate();
@@ -863,8 +859,8 @@ static void test_algorithm() {
     fflush(stdout);
     assert(s1 == s2);
 
-    EdKeypair ed1 = EdKeypair::generate();
-    EdKeypair ed2 = EdKeypair::generate();
+    Keypair ed1 = Keypair::generate();
+    Keypair ed2 = Keypair::generate();
     XKeypair xFromEd(ed1);
     assert(!xFromEd.publicKey().isNil());
     u256 edShared1 = ed1.sharedKey(ed2.publicKey());
@@ -890,7 +886,7 @@ static void test_algorithm() {
 static void test_yaml_jwt() {
     printf("[TEST] Yaml & JWT...\n");
     String yamlInput = "name: Antigravity\nversion: 2\nenabled: true\n";
-    Tree root;
+    Bough root;
     bool ok = parseYaml(yamlInput, root);
     assert(ok);
     assert(root.has("name"));
@@ -905,7 +901,7 @@ static void test_yaml_jwt() {
     assert(!token.isEmpty());
     assert(JWT::verify(token, jwtKey));
 
-    Tree recovered = JWT::open(token, jwtKey);
+    Bough recovered = JWT::open(token, jwtKey);
     assert(!recovered.isNull());
     assert(recovered.has("name"));
     printf("  PASS: Yaml & JWT\n");
@@ -968,22 +964,48 @@ static void test_compression() {
 }
 
 static void test_math() {
-    printf("[TEST] Math...\n");
+    printf("[TEST] Reason (Transform3, Tensor, Range/Interval, Random)...\n");
     f32 rad = degToRad(180.0f);
     assert(rad > 3.14f && rad < 3.15f);
-
-    Vec2 v2(3.0f, 4.0f);
-    assert(v2.length() == 5.0f);
 
     Vec3 v3(1.0f, 2.0f, 3.0f);
     Vec3 v3b(4.0f, 5.0f, 6.0f);
     assert(v3.dot(v3b) == 32.0f);
 
-    Matrix4 m = Matrix4::identity();
-    assert(m.at(0, 0) == 1.0f);
-
     Quaternion q = Quaternion::identity();
     assert(q.w == 1.0f);
+
+    Transform3 tr;
+    assert(tr.isModified == false && tr.time == 0);
+    tr.setPosition(10.0f, 20.0f, 30.0f);
+    assert(tr.isModified == true);
+    assert(tr.getPositionX() == 10.0f && tr.getPositionY() == 20.0f && tr.getPositionZ() == 30.0f);
+    assert(tr.matrix[12] == 10.0f && tr.matrix[13] == 20.0f && tr.matrix[14] == 30.0f);
+    tr.setScale(2.0f, 3.0f, 4.0f);
+    assert(tr.getScaleX() == 2.0f && tr.getScaleY() == 3.0f && tr.getScaleZ() == 4.0f);
+    tr.rotateX(0.5f);
+    tr.rotateY(0.25f);
+    tr.rotateZ(0.125f);
+    assert(tr.getRotationX() == 0.5f && tr.getRotationY() == 0.25f && tr.getRotationZ() == 0.125f);
+    Quaternion rq = tr.getRotationQuaternion();
+    tr.setRotation(rq);
+    assert(tr.getRotation().x > 0.49f && tr.getRotation().x < 0.51f);
+
+    Tensor statsT{2.0f, 4.0f, 4.0f, 4.0f, 5.0f, 5.0f, 7.0f, 9.0f};
+    assert(statsT.sum() == 40.0f);
+    assert(statsT.mean() == 5.0f);
+    assert(statsT.variance() == 4.0f);
+    assert(statsT.stddev() == 2.0f);
+
+    Range rngUnion = i11(0.0, 5.0) | i11(10.0, 15.0);
+    assert(rngUnion.intervals.size() == 2);
+    assert(rngUnion.has(3.0) && !rngUnion.has(7.0) && rngUnion.has(12.0));
+    rngUnion.add(7.0);
+    assert(rngUnion.has(7.0));
+
+    Range rngInter = i11(0.0, 10.0) & i11(5.0, 15.0);
+    assert(rngInter.intervals.size() == 1);
+    assert(rngInter.has(5.0) && rngInter.has(10.0) && !rngInter.has(4.0) && !rngInter.has(11.0));
 
     f32 rf = randomNumber<f32>(1.0f, 10.0f);
     assert(rf >= 1.0f && rf <= 10.0f);
@@ -993,7 +1015,7 @@ static void test_math() {
     assert(ru >= 100 && ru <= 200);
     u64 ru64 = randomNumber<u64>(1000ULL, 2000ULL);
     assert(ru64 >= 1000ULL && ru64 <= 2000ULL);
-    printf("  PASS: Math\n");
+    printf("  PASS: Reason\n");
 }
 
 static int globalFunc(int x) {
@@ -1023,7 +1045,7 @@ static void test_func() {
     // 4. Copy and Move
     Func<int(int)> f3 = f2;
     assert(f3(8) == 50);
-    Func<int(int)> f4 = Ksee::Move(f3);
+    Func<int(int)> f4 = ::Move(f3);
     assert(f4(10) == 52);
 
     // 5. Large capture (Heap fallback)
@@ -1047,7 +1069,7 @@ static void test_func() {
 
 static void test_iterator() {
     printf("[TEST] Iterator...\n");
-    Ksee::Iterator<u32, u32> iter = [] () {
+    Record::Iterator<u32, u32> iter = [] () {
         yield(1);
         yield(2);
         yield(); // adds nothing to the channel
@@ -1065,7 +1087,7 @@ static void test_iterator() {
     assert(iter.retVal == 1);
 
     // Test for-loop range based
-    Ksee::Iterator<u32, void> iter2 = [] () {
+    Record::Iterator<u32, void> iter2 = [] () {
         yield(10);
         yield(20);
         yield(30);
@@ -1139,33 +1161,82 @@ static void test_comms() {
     printf("[TEST] Comms (Packet & Band)...\n");
 
     // 1. Standard Packet
-    Ksee::Comms::Packet pkt("Test payload", 5, 2, 100, 500, true, true, false);
+    Harmony::Packet pkt("Test payload", 5, 2, 100, 500, true, true, false);
     assert(pkt.handle == 5);
     assert(pkt.intent == 2);
     assert(pkt.offset == 100);
-    assert(pkt.intendedLength == 500);
+    assert(pkt.length == 500);
     assert(pkt.reliable == true);
     assert(pkt.ordered == true);
     assert(pkt.sacrificial == false);
     assert(pkt.payload == "Test payload");
 
     // 2. Standard Band
-    Ksee::Comms::Band band;
+    struct MockBand : public Harmony::Band {
+        f64 rssi = -90.0;
+        Func<void(const String &)> onPush;
+        f64 sense() const override { return rssi; }
+        void push(const String &bundle) override {
+            duty += bundle.size();
+            if (onPush) onPush(bundle);
+        }
+    };
+
+    MockBand band;
     assert(band.couldPush());
     assert(band.duty == 0);
     assert(band.maxBundleSize == 1400);
+    assert(band.updateInterval == 10000000ULL);
 
     String sentData;
-    band.sendCallback = [&](String b) { sentData = b; };
+    band.onPush = [&](const String &b) { sentData = b; };
     band.push("Hello Band");
     assert(sentData == "Hello Band");
-    assert(band.duty >= 1);
+    assert(band.duty == 10);
 
-    // Stun
-    band.stun(100);
-    assert(!band.couldPush());
+    String parsedData;
+    band.parseHandlers.push([&](const String &b) { parsedData = b; });
+    band.parse("Parsed Band");
+    assert(parsedData == "Parsed Band");
 
-    printf("  PASS: Comms (Packet & Band)\n");
+    int updateCount = 0;
+    band.updateHandlers.push([&]() { updateCount++; });
+    band.gain = -70.0;
+    band.rssi = -50.0; // > gain -> busy, should not trigger updateHandlers
+    band.nextUpdate = 0;
+    band.update();
+    assert(updateCount == 0);
+
+    band.rssi = -80.0; // <= gain -> clear, should trigger updateHandlers
+    band.nextUpdate = 0;
+    band.update();
+    assert(updateCount == 1);
+
+    // 3. Lines over paired Bands (encrypted + inline encrypt-then-MAC)
+    {
+        Lines alice, bob;
+        MockBand bandAB, bandBA;
+        bandAB.onPush = [&](const String &b) { bandBA.parse(b); };
+        bandBA.onPush = [&](const String &b) { bandAB.parse(b); };
+        alice.enable(bandAB);
+        bob.enable(bandBA);
+
+        String shared(32, 'S');
+        alice.manualUpgrade(shared, true, 2);
+        bob.manualUpgrade(shared, false, 2);
+
+        String receivedPayload;
+        bob.onPacket = [&](Packet pkt) {
+            receivedPayload = pkt.payload;
+        };
+
+        alice.push(Packet("Hello Harmony Lines!", 7));
+        bandAB.nextUpdate = 0;
+        bandAB.update(); // triggers Lines updateHandler -> flush -> bandAB.push -> bandBA.parse -> bob
+        assert(receivedPayload == "Hello Harmony Lines!");
+    }
+
+    printf("  PASS: Harmony (Packet, Band, Lines)\n");
 }
 
 void test_bough_and_petrify_engine() {
@@ -1197,30 +1268,10 @@ void test_bough_and_petrify_engine() {
     assert(pQuery.get("score") == "10");
     assert(pQuery.op("score") == ">");
 
-    // 2b. Path range parsing & escaping
+    // 2b. Path name & escaping
     {
-        Path p1("/files/data[2:10]");
-        assert(p1.hasRangeFrom() && p1.rangeFrom() == 2);
-        assert(p1.hasRangeTo() && p1.rangeTo() == 10);
-        assert(!p1.hasPos() && !p1.hasPosAppend());
-        assert(p1.stripRange().toString() == "/files/data");
-
-        Path p2("/files/data[5:]");
-        assert(p2.hasRangeFrom() && p2.rangeFrom() == 5 && !p2.hasRangeTo());
-
-        Path p3("/files/data[:4]");
-        assert(!p3.hasRangeFrom() && p3.hasRangeTo() && p3.rangeTo() == 4);
-
-        Path p4("/files/data[7]");
-        assert(p4.hasPos() && p4.pos() == 7 && !p4.hasRangeFrom() && !p4.hasRangeTo());
-
-        Path p5("/files/data[]");
-        assert(p5.hasPosAppend() && !p5.hasPos());
-
-        Path pEsc("/files/data\\[0:4\\]");
-        assert(!pEsc.hasRangeFrom() && !pEsc.hasRangeTo() && !pEsc.hasPos() && !pEsc.hasPosAppend());
         assert(Path("/a/b/::sign").name() == "::sign");
-        assert(Path("/files/log[0:4]").name() == "log");
+        assert(Path("/files/log").name() == "log");
     }
 
     // 3. Bough selector queries, dot-tags, .. parent, . self, escaping, nested predicates, HNSW @, Link/Commit, $ sanitization, Tensor/String ranging
@@ -1267,12 +1318,12 @@ void test_bough_and_petrify_engine() {
     Path matchPat2("/files/*.tag.*.smth");
     Array<String> tagCaps2 = matchPat2.match(Path("/files/report.smth.extra.tag"));
     assert(tagCaps2.size() == 2 && tagCaps2[0] == "report" && tagCaps2[1] == "extra");
-    assert(Path("/files/report.2026.pdf?size>10[0:4]").name() == "report.2026.pdf");
+    assert(Path("/files/report.2026.pdf?size>10").name() == "report.2026.pdf");
 
     // Lazy HNSW (@) with sanitized $ Tensor argument in extra
     Bough qExtra;
     qExtra.addChild(new BoughTensor(Tensor{1.0f, 9.0f, 0.0f}));
-    Array<Bough*> qHnsw = root.queryAll("/**/abc/*?position@$", qExtra);
+    Array<Bough*> qHnsw = root.queryAll("/**/abc/*?position@$", 0, qExtra);
     assert(qHnsw.size() == 2);
     assert(qHnsw[0]->path.toString() == "item1.ui.visible");
 
@@ -1281,22 +1332,22 @@ void test_bough_and_petrify_engine() {
     sanExtra.addChild(new BoughString(String("*")));
     assert(root.read<String>("/$", sanExtra) == "literal_star");
 
-    // String & Tensor ranging in write / read
+    // String & Tensor offset/length in write / read
     root.write<String>("files/log", "Hello World");
-    root.write<String>("files/log[]", "!");
-    assert(root.read<String>("files/log[6:11]") == "World");
-    assert(root.read<String>("files/log[4]") == "o");
+    root.write<String>("files/log", "!", 11, 1);
+    assert(root.read<String>("files/log", 6, 5) == "World");
+    assert(root.read<String>("files/log", 4, 1) == "o");
     assert(root.read<String>("files/log") == "Hello World!");
 
     root.write<Tensor>("vecs/t", Tensor{10.0f, 20.0f, 30.0f, 40.0f, 50.0f});
-    root.write<Tensor>("vecs/t[]", Tensor{60.0f});
-    Tensor tSlice = root.read<Tensor>("vecs/t[0:4]");
+    root.write<Tensor>("vecs/t", Tensor{60.0f}, 5, 1);
+    Tensor tSlice = root.read<Tensor>("vecs/t", 0, 4);
     assert(tSlice.size() == 4 && tSlice[0] == 10.0f && tSlice[3] == 40.0f);
-    Tensor tOne = root.read<Tensor>("vecs/t[4]");
+    Tensor tOne = root.read<Tensor>("vecs/t", 4, 1);
     assert(tOne.size() == 1 && tOne[0] == 50.0f);
-    root.write<Tensor>("vecs/t[1:3]", Tensor{21.0f, 31.0f});
-    assert(root.read<Tensor>("vecs/t[1]")[0] == 21.0f);
-    assert(root.read<Tensor>("vecs/t[2]")[0] == 31.0f);
+    root.write<Tensor>("vecs/t", Tensor{21.0f, 31.0f}, 1, 2);
+    assert(root.read<Tensor>("vecs/t", 1, 1)[0] == 21.0f);
+    assert(root.read<Tensor>("vecs/t", 2, 1)[0] == 31.0f);
 
     // Link & Commit (with sequential $ sanitization)
     Bough linkExtra;
@@ -1305,9 +1356,9 @@ void test_bough_and_petrify_engine() {
     root.link("files/$", "files/$", linkExtra);
     root.commit("files/log_commit", "files/log");
     root.write<String>("files/log", "Changed");
-    assert(root.query("files/log_link").asString() == "files/log");
-    Bough committed;
-    assert(hydrate(root.query("files/log_commit").asString(), committed));
+    assert(root.read<String>("files/log_link") == "files/log");
+    BoughString committed;
+    assert(hydrate(root.read<String>("files/log_commit"), committed));
     assert(committed.asString() == "Hello World!");
 
     // Link direct target traversal (no copy)
@@ -1329,19 +1380,22 @@ void test_bough_and_petrify_engine() {
     assert(root.remove("commits/v1")); // materializes dependent v2 before deleting v1
     assert(root.read<String>("commits/v2/sub/a") == "v2_value");
 
-    // 4. Dynamic handle / handleSet + replaceTypes + petrify
+    // 4. Unified handle + replaceTypes + petrify + open()
     class Button : public Bough {
     public:
         Tensor position;
         Button() {
             type = "Abc";
-            handleBoughGet("position", [this](Path&, Bough &b, Bough&) -> bool {
-                b = BoughTensor(Path("position"), position);
-                return true;
-            });
-            handleBoughSet("position", [this](Path&, Bough &b, Bough&) -> bool {
-                position = b.asTensor();
-                return true;
+            handle("position", [this](Handle &h, const Harmony::Packet &pkt) -> bool {
+                if (pkt.intent == Bough::Intents::GET) {
+                    h.setOut(new BoughTensor(Path("result"), position));
+                    return true;
+                }
+                if (pkt.intent == Bough::Intents::SET) {
+                    if (h.out) position = h.out->asTensor();
+                    return true;
+                }
+                return false;
             });
         }
     };
@@ -1351,7 +1405,7 @@ void test_bough_and_petrify_engine() {
     uiRaw.findNode("btn1")->type = "Abc";
     String uiBin = petrify(uiRaw);
 
-    Map<String, Func<Bough*(const Bough&)>> repl;
+    Set<String, Func<Bough*(const Bough&)>> repl;
     repl.put("Abc", [](const Bough &node) -> Bough* {
         Button* btn = new Button();
         if (Bough* p = node.findNode("position")) btn->position = p->asTensor();
@@ -1366,34 +1420,89 @@ void test_bough_and_petrify_engine() {
     btnPtr->write("position", Tensor{4.0f, 5.0f, 6.0f});
     assert(btnPtr->position[0] == 4.0f);
 
-    // Virtual read handler with radix-breaking parent wiring (without mutating children)
+    // Virtual read handler setting h.out Bough* (without mutating children)
     Bough dynRoot;
     dynRoot.write("real/a", 10);
-    dynRoot.handleBoughGet("real/missing/virtual", [](Path &p, Bough &b, Bough&) -> bool {
-        b = BoughNumber(Path(p.name()), 42.0);
-        return true;
+    dynRoot.handle("real/missing/virtual", [&](Handle &h, const Harmony::Packet &pkt) -> bool {
+        if (pkt.intent == Bough::Intents::GET) {
+            h.setOut(new BoughNumber(Path("result"), 42));
+            return true;
+        }
+        return false;
     });
     assert(dynRoot.read<i32>("real/missing/virtual") == 42);
     assert(dynRoot.findNode("real/missing") == nullptr); // Real tree children untouched!
 
-    // Middleware ordering (least -> most specific), persistent state, and path redirection
+    // writeTrigger and writeTemp on Bough (using pkt.payload for WRITE intent)
+    {
+        Bough wt;
+        int trigHits = 0;
+        String lastTrigVal;
+        wt.handle("trig/*", [&](Handle &, const Harmony::Packet &pkt) -> bool {
+            if (pkt.intent == Bough::Intents::WRITE) {
+                trigHits++;
+                lastTrigVal = pkt.payload;
+                return false;
+            }
+            return false;
+        });
+        assert(wt.writeTrigger("trig/a", String("fired")) == false);
+        assert(trigHits == 1 && lastTrigVal == "fired");
+        assert(!wt.has("trig/a")); // writeTrigger NEVER writes to storage!
+
+        assert(wt.writeTemp("trig/b", String("tempval")) == true);
+        assert(trigHits == 2 && lastTrigVal == "tempval");
+        assert(wt.read("trig/b") == "tempval");
+
+        // Test set(path, Bough*), get(path), append(path, payload), remove(path), open(Handle*)
+        assert(wt.set("obj/num", new BoughNumber(Path("num"), 99)));
+        Bough *gotNum = wt.get("obj/num");
+        assert(gotNum != nullptr && gotNum->asInt() == 99);
+        delete gotNum;
+
+        assert(wt.append("trig/b", "_ext"));
+        assert(wt.read("trig/b") == "tempval_ext");
+
+        u64 customHid = wt.open(new Handle(Path("obj/h"), Path("obj/h"), nullptr, new BoughString(Path("h"), "via_handle")));
+        assert(wt.set(customHid));
+        assert(wt.read(customHid) == "via_handle");
+        assert(wt.append(customHid, "!"));
+        assert(wt.read(customHid) == "via_handle!");
+        assert(wt.remove(customHid));
+        wt.close(customHid);
+    }
+
+    // Middleware ordering (least -> most specific), persistent request, and path redirection
     Bough mwRoot;
     mwRoot.write("v2/hello", String("world"));
     String trace;
-    mwRoot.handleBoughGet("**", [&](Path&, Bough&, Bough &st) -> bool {
+    mwRoot.handle("**", [&](Handle &h, const Harmony::Packet &) -> bool {
         trace += "root;";
-        st.write("trace", trace);
+        if (!h.request) h.setRequest(new Bough());
+        h.request->write("trace", trace);
         return false; // continue chain
     });
-    mwRoot.handleBoughGet("v1/*", [&](Path &p, Bough&, Bough &st) -> bool {
+    mwRoot.handle("v1/*", [&](Handle &h, const Harmony::Packet &) -> bool {
         trace += "v1;";
-        st.write("trace", trace);
-        p = Path("v2/hello"); // redirect!
+        if (!h.request) h.setRequest(new Bough());
+        h.request->write("trace", trace);
+        h.target = Path("v2/hello"); // redirect!
         return false;
     });
-    Bough mwRes = mwRoot.query("v1/hello");
-    assert(mwRes.asString() == "world");
+    assert(mwRoot.read("v1/hello") == "world");
     assert(trace == "root;v1;root;");
+
+    // Open Handle API (open once, read/write without re-parsing path)
+    {
+        Bough hTree;
+        u64 h = hTree.open("docs/readme");
+        assert(hTree.write(h, String("Hello Handle World")));
+        assert(hTree.read<String>(h) == "Hello Handle World");
+        assert(hTree.read<String>(h, 6, 6) == "Handle");
+        assert(hTree.write(h, String("Open!!"), 6, 6));
+        assert(hTree.read<String>(h) == "Hello Open!! World");
+        hTree.close(h);
+    }
 
     // 5. Live Petrify Engine: flash geometry, wandering superblock, alloc(0, len),
     //    encryption + keyring, handle/handleSet, memoryWrite, vaccum
@@ -1420,15 +1529,16 @@ void test_bough_and_petrify_engine() {
 
     // Pin firmware region at pos 0 -> superblock relocates automatically
     db.alloc(0, 256);
-    assert(db.superblockPosition() != 0);
+    assert(db.allocatorPosition() != 0);
 
-    // handleSet acting as observer (returns false -> write proceeds) + virtual intercept (returns true)
+    // handle acting as observer (returns false -> write proceeds) + virtual intercept (returns true)
     int setHits = 0;
     int removeHits = 0;
-    db.handleBoughSet("**", [&](Path &p, Bough &b, Bough&) -> bool {
-        if (p.toString() == "events/ping" || p.name() == "ping") return true; // Virtual intercept!
-        if (b.deleted != 0) removeHits++;
-        else setHits++;
+    db.handle("**", [&](Handle &h, const Harmony::Packet &pkt) -> bool {
+        if ((pkt.intent == Bough::Intents::SET || pkt.intent == Bough::Intents::WRITE) &&
+            (h.target.toString() == "events/ping" || h.target.name() == "ping")) return true; // Virtual Set/Write intercept!
+        if (pkt.intent == Bough::Intents::REMOVE) removeHits++;
+        else if (pkt.intent == Bough::Intents::SET || pkt.intent == Bough::Intents::WRITE) setHits++;
         return false; // Fall through to real storage
     });
 
@@ -1443,8 +1553,13 @@ void test_bough_and_petrify_engine() {
     assert(db.write("events/ping", String("pong")));
     assert(!db.has("events/ping"));
 
-    // memoryWrite stays in RAM, queryable, not persisted
-    db.memoryWrite("tmp/session", "abc123");
+    // writeTemp triggers handlers then writes to memoryTree (not disk); writeTrigger triggers handlers only
+    assert(db.writeTrigger("events/only_trigger", String("no_store")) == false);
+    assert(setHits == 3);
+    assert(!db.has("events/only_trigger"));
+
+    assert(db.writeTemp("tmp/session", String("abc123")));
+    assert(setHits == 4);
     assert(db.read<String>("tmp/session") == "abc123");
 
     // Remount into a fresh Petrify instance backed by the same flashDisk
@@ -1463,11 +1578,11 @@ void test_bough_and_petrify_engine() {
     // memoryWrite was volatile so not in db2
     assert(!db2.has("tmp/session"));
 
-    // Soft-delete + unwatch by removing from setHandlers
+    // Soft-delete + unwatch by clearing handlers
     assert(db.remove("public/banner"));
     assert(removeHits == 1);
     assert(!db.has("public/banner"));
-    db.boughSetHandlers().clear();
+    db.handlers().clear();
 
     printf("  PASS: Bough, Tensor, Path.match, and Petrify Engine\n");
 }
@@ -1476,7 +1591,7 @@ void test_petrify_heavy_adversarial() {
     printf("Testing Petrify Heavy Adversarial Suite (Persistence, Wear, Diffs, HNSW, MVCC)...\n");
 
     String flashDisk;
-    Map<u64, u32> testErases;
+    Set<u64, u32> testErases;
     Petrify db;
     db.erasePrecision = 512;
     db.maxSize = 256 * 1024;
@@ -1501,7 +1616,7 @@ void test_petrify_heavy_adversarial() {
     for (int i = 0; i < 256; ++i) firmware.push((u8)(0xA5 ^ (i & 0xFF)));
     db.onWrite(0, firmware);
     db.alloc(0, 256);
-    assert(db.superblockPosition() != 0);
+    assert(db.allocatorPosition() != 0);
 
     db.write("boot/version", 1);
     db.write("boot/name", String("ksee-os"));
@@ -1546,11 +1661,11 @@ void test_petrify_heavy_adversarial() {
             return diffDisk.substring((usz)pos, (usz)pos + n);
         };
 
-        ddb.write("logs/stream[0:10]", String("0123456789"));
-        u64 stableRootOff = ddb.tree().isNull() ? 0 : ddb.superblockPosition();
+        ddb.write("logs/stream", String("0123456789"), 0, 10);
+        u64 stableRootOff = ddb.tree().isNull() ? 0 : ddb.allocatorPosition();
         (void)stableRootOff;
         for (int i = 0; i < 12; ++i) {
-            ddb.write("logs/stream[]", String::fromNumber(i % 10));
+            ddb.write("logs/stream", String::fromNumber(i % 10), (u64)(10 + i), 1);
         }
         // Compaction triggers at 8 diffs, so diffCount must be < 8!
         assert(ddb.diffCount("logs/stream") < 8);
@@ -1565,7 +1680,7 @@ void test_petrify_heavy_adversarial() {
         assert(ddb2.read<String>("logs/stream") == "0123456789012345678901");
         assert(ddb2.diffCount("logs/stream") > 0);
         // Partial overwrite in middle of diff-backed stream
-        ddb2.write("logs/stream[2:5]", String("XYZ"));
+        ddb2.write("logs/stream", String("XYZ"), 2, 3);
         assert(ddb2.read<String>("logs/stream") == "01XYZ56789012345678901");
     }
 
@@ -1627,7 +1742,7 @@ void test_petrify_heavy_adversarial() {
             hdb.write(p + "/vec", Tensor{std::cos(angle), std::sin(angle), 0.0f});
         }
         hdb.flush();
-        assert(hdb.hnswOffset() > 0);
+        assert(hdb.has("/.h/d"));
         // Cold HNSW nodes were evicted to disk (bounded RAM cache)
         assert(hdb.hnswNodeCount() <= 16);
 
@@ -1637,15 +1752,14 @@ void test_petrify_heavy_adversarial() {
         hdb2.maxSize = 512 * 1024;
         hdb2.onWrite = hdb.onWrite;
         hdb2.onRead = hdb.onRead;
-        assert(hdb2.hnswOffset() > 0);
+        assert(hdb2.has("/.h/d"));
         // On mount, HNSW directory is loaded without loading all node vectors into RAM
         assert(hdb2.hnswNodeCount() == 0);
 
         // Query closest even vector to (1, 0, 0) -> lazy-loads visited nodes and finds n0!
         Bough hExtra;
         hExtra.addChild(new BoughTensor(Tensor{1.0f, 0.0f, 0.0f}));
-        hExtra.addChild(new BoughNumber(Path("limit"), 3));
-        Array<Bough*> res = hdb2.queryAll("/vecs/*?cat=even&vec@$", hExtra);
+        Array<Bough*> res = hdb2.queryAll("/vecs/*?cat=even&vec@$", 3, hExtra);
         assert(res.size() == 3);
         assert(res[0]->path.toString() == "n0");
         assert(hdb2.hnswNodeCount() > 0 && hdb2.hnswNodeCount() < 120);
@@ -1679,10 +1793,10 @@ void test_petrify_fs_streaming_and_crypto() {
     for (int i = 0; i < 16384; ++i) chunk16k.push((u8)('A' + (i % 26)));
     for (int c = 0; c < 8; ++c) {
         usz off = (usz)c * 16384;
-        fs.write(String("fs/big.bin[") + String::fromNumber(off) + ":" + String::fromNumber(off + 16384) + "]", chunk16k);
+        fs.write("fs/big.bin", chunk16k, off, 16384);
     }
     // Overwrite 4 bytes across the 64KB page boundary (offset 65534..65538)
-    fs.write("fs/big.bin[65534:65538]", String("XYZW"));
+    fs.write("fs/big.bin", String("XYZW"), 65534, 4);
     // Remount into fs2 and stream a 128-byte slice spanning the 64KB boundary
     {
         Petrify fs2;
@@ -1691,7 +1805,7 @@ void test_petrify_fs_streaming_and_crypto() {
         fs2.onWrite = fs.onWrite;
         fs2.onRead = fs.onRead;
 
-        String slice = fs2.read<String>("fs/big.bin[65530:65546]");
+        String slice = fs2.read<String>("fs/big.bin", 65530, 16);
         assert(slice.size() == 16);
         assert(slice.substring(4, 8) == "XYZW");
         // Verify rootTree node in RAM holds 0 payload bytes (DiffRef)
@@ -1718,14 +1832,17 @@ void test_petrify_fs_streaming_and_crypto() {
 
         Bough vaultEnc;
         vaultEnc.addChild(new BoughString(Path("encrypt"), String("vault_key")));
+        Bough wrongKr; wrongKr.addChild(new BoughString(Path("key"), String("wrong_key")));
+        Bough rightKr; rightKr.addChild(new BoughString(Path("key"), String("vault_key")));
+        usz appOff = 0;
         for (int i = 0; i < 10; ++i) {
-            edb.write("vault/secret_log[]", String("SECRET_CHUNK_DATA_") + String::fromNumber(i) + "|", vaultEnc);
+            String chunk = String("SECRET_CHUNK_DATA_") + String::fromNumber(i) + "|";
+            edb.write("vault/secret_log", chunk, appOff, chunk.size(),
+                      (i == 0) ? vaultEnc : rightKr);
+            appOff += chunk.size();
         }
         // Plaintext MUST NOT appear anywhere on raw disk!
         assert(encDisk.find("SECRET_CHUNK_DATA") == -1);
-
-        Bough wrongKr; wrongKr.addChild(new BoughString(Path("key"), String("wrong_key")));
-        Bough rightKr; rightKr.addChild(new BoughString(Path("key"), String("vault_key")));
 
         assert(edb.read<String>("vault/secret_log", wrongKr).isEmpty());
         String dec = edb.read<String>("vault/secret_log", rightKr);
@@ -1841,6 +1958,135 @@ void test_petrify_fs_streaming_and_crypto() {
         }
     }
 
+    // 6. Onion Encryption, BoughEncrypted, Non-ranged DiffRef, and Child Hiding
+    {
+        String oDisk;
+        Petrify odb;
+        odb.erasePrecision = 512;
+        odb.maxSize = 512 * 1024;
+        odb.onWrite = [&](u64 pos, const String &data) {
+            usz end = (usz)pos + data.size();
+            while (oDisk.size() < end) oDisk.push('\0');
+            for (usz i = 0; i < data.size(); ++i) oDisk[(usz)pos + i] = data[i];
+        };
+        odb.onRead = [&](u64 pos, u64 len) -> String {
+            if (pos >= oDisk.size()) return "";
+            usz avail = oDisk.size() - (usz)pos;
+            usz n = (len < avail) ? (usz)len : avail;
+            return oDisk.substring((usz)pos, (usz)pos + n);
+        };
+
+        // Non-ranged string is stored as DiffRef, not inline
+        assert(odb.write("plain/str", String("hello_diff_world")));
+        assert(odb.tree().findNode("plain/str")->type == "DiffRef");
+        assert(odb.tree().findNode("plain/str")->asString().isEmpty());
+        assert(odb.read<String>("plain/str") == "hello_diff_world");
+
+        // Create outer encrypted parent "vault" with keyA
+        Bough encA;
+        encA.addChild(new BoughString(Path("encrypt"), String("keyA")));
+        Bough vaultObj("vault");
+        vaultObj.builtinType = (u8)Bough::BuiltinType::Object;
+        vaultObj.type = "VaultType";
+        assert(odb.set("vault", vaultObj, encA));
+
+        Bough krA; krA.addChild(new BoughString(Path("key"), String("keyA")));
+        assert(odb.write("vault/outer_note", String("outer_secret"), krA));
+
+        // Create nested encrypted child "vault/inner" with keyB (onion encryption!)
+        Bough encAB;
+        encAB.addChild(new BoughString(Path("key"), String("keyA")));
+        encAB.addChild(new BoughString(Path("encrypt"), String("keyB")));
+        Bough innerObj("inner");
+        innerObj.builtinType = (u8)Bough::BuiltinType::Object;
+        assert(odb.set("vault/inner", innerObj, encAB));
+
+        Bough krBoth;
+        krBoth.addChild(new BoughString(Path("key"), String("keyA")));
+        krBoth.addChild(new BoughString(Path("key"), String("keyB")));
+        assert(odb.write("vault/inner/deep_secret", String("onion_payload_99"), krBoth));
+
+        // Update outer_note to exercise modifyCounter++ and re-encryption
+        assert(odb.write("vault/outer_note", String("outer_secret_v2"), krA));
+
+        // Neither child names nor plaintext values appear anywhere on raw disk!
+        assert(oDisk.find("outer_note") == -1);
+        assert(oDisk.find("outer_secret_v2") == -1);
+        assert(oDisk.find("deep_secret") == -1);
+        assert(oDisk.find("onion_payload_99") == -1);
+
+        // Remount fresh instance and verify all visibility & decryption rules
+        Petrify odb2;
+        odb2.erasePrecision = 512;
+        odb2.maxSize = 512 * 1024;
+        odb2.onWrite = odb.onWrite;
+        odb2.onRead = odb.onRead;
+
+        // Without any keys: vault itself is BuiltinType::Encrypted (BoughString), holding all children/type/diffs in .value
+        assert(!odb2.has("vault/outer_note"));
+        assert(!odb2.has("vault/inner/deep_secret"));
+        Array<Bough*> sealedVaultRes = odb2.queryAll("vault");
+        assert(sealedVaultRes.size() == 1);
+        assert(sealedVaultRes[0]->path.toString() == "vault");
+        assert(sealedVaultRes[0]->isEncrypted());
+        assert(sealedVaultRes[0]->children.isEmpty());
+        assert(!sealedVaultRes[0]->asString().isEmpty());
+
+        // With keyA only: outer decrypts (revealing VaultType and inner BoughEncrypted), inner stays Encrypted
+        Bough decVault = odb2.query("vault", krA);
+        assert(decVault.type == "VaultType");
+        assert(odb2.read<String>("vault/outer_note", krA) == "outer_secret_v2");
+        assert(!odb2.has("vault/inner/deep_secret", krA));
+        Bough partialInner = odb2.query("vault/inner", krA);
+        assert(partialInner.path.toString() == "inner");
+        assert(partialInner.isEncrypted());
+        assert(partialInner.children.isEmpty());
+
+        // With both keys: full onion decrypts
+        assert(odb2.read<String>("vault/inner/deep_secret", krBoth) == "onion_payload_99");
+
+        // Direct storage and reading of BuiltinType::Encrypted (BoughString) without any key
+        BoughString directEnc(Path("blob"), String("opaque_encrypted_payload_123"));
+        directEnc.builtinType = (u8)Bough::BuiltinType::Encrypted;
+        assert(odb2.set("archive/blob", directEnc));
+        Array<Bough*> gotEncRes = odb2.queryAll("archive/blob");
+        assert(gotEncRes.size() == 1 && gotEncRes[0]->isEncrypted());
+        assert(gotEncRes[0]->asString() == directEnc.asString());
+    }
+
+    // 7. Bough::addChild cycle prevention & ownership transfer + soft-delete GC retention (deleted > now)
+    {
+        Bough p1("p1"), p2("p2");
+        Bough* child = new BoughString(Path("item"), "val");
+        assert(p1.addChild(child) == child);
+        assert(p1.children.size() == 1);
+        // Transferring child to p2 detaches it from p1 (no double-free)
+        assert(p2.addChild(child) == child);
+        assert(p1.children.isEmpty() && p2.children.size() == 1 && child->parent == &p2);
+        // Cycle prevention: cannot add ancestor p2 under child
+        assert(child->addChild(&p2) == nullptr);
+
+        Petrify gdb;
+        gdb.write("items/expired", String("old"));
+        gdb.write("items/retained", String("future"));
+        gdb.remove("items/expired"); // deleted = epochMillis() (<= now)
+        Bough futureSoft;
+        futureSoft.addChild(new BoughNumber(Path("soft"), (Number)(epochMillis() + 600000ULL)));
+        gdb.remove("items/retained", futureSoft); // deleted > now -> GC must not remove!
+        gdb.vaccum();
+        Bough* itemsDir = gdb.tree().findNode("items");
+        assert(itemsDir != nullptr);
+        assert(itemsDir->findNode("expired") == nullptr);
+        Bough* retNode = nullptr;
+        for (usz i = 0; i < itemsDir->children.size(); ++i) {
+            if (itemsDir->children[i] && itemsDir->children[i]->path.toString() == "retained") {
+                retNode = itemsDir->children[i];
+                break;
+            }
+        }
+        assert(retNode != nullptr && retNode->deleted > epochMillis());
+    }
+
     printf("  PASS: Petrify Heavy-Duty FS Suite\n");
 }
 
@@ -1944,7 +2190,7 @@ void test_petrify_super_heavy_duty_resilience() {
         u64 baseAllocOff = db.allocOffset();
         for (int i = 0; i < 6; ++i) {
             usz off = (usz)(i * 8);
-            db.write(String("wal/stream[") + String::fromNumber(off) + ":" + String::fromNumber(off + 8) + "]", String("chunk_") + String::fromNumber(i) + "|");
+            db.write("wal/stream", String("chunk_") + String::fromNumber(i) + "|", off, 8);
         }
         assert(db.allocOffset() == baseAllocOff);
         assert(db.allocLogOffset() > 0);
@@ -1977,7 +2223,7 @@ void test_petrify_super_heavy_duty_resilience() {
         String norFlash;
         norFlash.allocate(FLASH_SIZE);
         for (u64 i = 0; i < FLASH_SIZE; ++i) norFlash.push((u8)0xFF);
-        Map<u64, u32> eraseMap;
+        Set<u64, u32> eraseMap;
 
         Petrify fdb;
         fdb.erasePrecision = BLK;
@@ -2010,7 +2256,7 @@ void test_petrify_super_heavy_duty_resilience() {
         // Write a multi-block (>512B) diff-backed file, overwrite, then remove & vacuum
         String bigPayload;
         for (int i = 0; i < 1200; ++i) bigPayload.push((u8)('A' + (i % 26)));
-        fdb.write("flash/multi.bin[0:1200]", bigPayload);
+        fdb.write("flash/multi.bin", bigPayload, 0, 1200);
         assert(fdb.read<String>("flash/multi.bin") == bigPayload);
         assert(fdb.remove("flash/multi.bin"));
         assert(fdb.diffCount("flash/multi.bin") == 0);
@@ -2032,7 +2278,7 @@ void test_petrify_super_heavy_duty_resilience() {
     {
         Petrify cdb;
         String payload = "CONCURRENT_DIFF_PAYLOAD_0123456789";
-        cdb.write(String("shared/file[0:") + String::fromNumber(payload.size()) + "]", payload);
+        cdb.write("shared/file", payload, 0, payload.size());
 
         std::thread readers[4];
         for (int r = 0; r < 4; ++r) {
@@ -2069,8 +2315,8 @@ void test_petrify_super_heavy_duty_resilience() {
             return tDisk.substring((usz)pos, (usz)pos + n);
         };
 
-        tdb.write("trunc/file[0:16]", String("0123456789ABCDEF"));
-        tdb.write("trunc/file[10:10]", String("")); // Truncate to 10 bytes
+        tdb.write("trunc/file", String("0123456789ABCDEF"), 0, 16);
+        tdb.write("trunc/file", String(""), 10, 0); // Truncate to 10 bytes
         assert(tdb.read<String>("trunc/file") == "0123456789");
 
         Petrify tdb2;
@@ -2079,13 +2325,13 @@ void test_petrify_super_heavy_duty_resilience() {
         tdb2.onWrite = tdb.onWrite;
         tdb2.onRead = tdb.onRead;
         assert(tdb2.read<String>("trunc/file") == "0123456789");
-        tdb2.write("trunc/file[0:0]", String("")); // Truncate to 0 bytes
+        tdb2.write("trunc/file", String("")); // Truncate to 0 bytes
         assert(tdb2.read<String>("trunc/file").isEmpty());
     }
 
     // 5. Multi-TB (4TB) sparse address space + >256 diff offloading + >1024 paged regions + >64KB chunked metadata
     {
-        Map<u64, u8> sparseDisk;
+        Set<u64, u8> sparseDisk;
         Petrify tbdb;
         tbdb.erasePrecision = 4096;
         tbdb.maxSize = 4ULL * 1024ULL * 1024ULL * 1024ULL * 1024ULL; // 4 TB
@@ -2107,7 +2353,7 @@ void test_petrify_super_heavy_duty_resilience() {
 
         // Create 300 diff-backed files (triggers >256 diff offloading AND >64KB chunked metadata)
         for (int i = 0; i < 300; ++i) {
-            String p = String("tb/f_") + String::fromNumber(i) + "[0:]";
+            String p = String("tb/f_") + String::fromNumber(i);
             tbdb.write(p, String("payload_") + String::fromNumber(i));
         }
         // Also allocate >800 extra regions to cross the 1024-region page boundary
@@ -2174,11 +2420,10 @@ void test_petrify_super_heavy_duty_resilience() {
         assert(qdb.queryAll("/records/*?score>490").size() == 9);
         assert(qdb.queryAll("/records/*?score>=490").size() == 10);
 
-        // Multi-clause & + limit + paginate in extra (3 matches: r492, r495, r498 -> page 0 has 2, page 1 has 1)
+        // Multi-clause & + length + paginate in request (3 matches: r492, r495, r498 -> page 0 has 2, page 1 has 1)
         Bough pgExtra;
-        pgExtra.addChild(new BoughNumber(Path("limit"), 2));
         pgExtra.addChild(new BoughNumber(Path("paginate"), 1));
-        Array<Bough*> topGold = qdb.queryAll("/records/*?tier=gold&score>=490", pgExtra);
+        Array<Bough*> topGold = qdb.queryAll("/records/*?tier=gold&score>=490", 2, pgExtra);
         assert(topGold.size() == 1);
 
         // Mutation invalidates index automatically
@@ -2267,61 +2512,67 @@ void test_petrify_super_heavy_duty_resilience() {
 void test_bough_petrify_perms_and_sign() {
     printf("Testing Permissions, Ownership, Groups, and ::sign...\n");
 
-    auto actorEx = [](const String &a) {
-        Bough ex;
-        ex.addChild(new BoughString(Path("actor"), a));
-        return ex;
-    };
-
-    // 1. Sun & shadow ::owner, ::write/::noWrite, ::read/::noRead, ::group
+    // 1. Sun & shadow ::actor, ::write/::noWrite, ::read/::noRead, ::group
     {
         Petrify pdb;
-        EdKeypair ownerKp = EdKeypair::generate();
+        Keypair ownerKp = Keypair::generate();
         String ownerPub(ownerKp.publicKey().data, 32);
 
-        // Set up /org with ::owner, ::noWrite=*, ::noRead=*, ::group=devs(alice, bob), ::write=devs
-        assert(pdb.write("/org/::owner", ownerPub));
+        const u64 aliceActor = 101;
+        const u64 bobActor = 102;
+        const u64 eveActor = 103;
+        const u64 ownerActor = 1;
+
+        // Set up /org with ::actor, ::noWrite=*, ::noRead=*, ::group=devs(101, 102), ::write=devs
+        assert(pdb.write("/org/::actor", ownerActor));
         assert(pdb.write("/org/::noWrite", String("*")));
         assert(pdb.write("/org/::noRead", String("*")));
         assert(pdb.write("/org/::read", String("devs")));
         assert(pdb.write("/org/::write", String("devs")));
         BoughString grp(Path("::group"), String("devs"));
-        grp.addChild(new BoughString(Path("m0"), String("alice")));
-        grp.addChild(new BoughString(Path("m1"), String("bob")));
+        grp.addChild(new BoughNumber(Path("m0"), (Number)aliceActor));
+        grp.addChild(new BoughNumber(Path("m1"), (Number)bobActor));
         assert(pdb.set("/org/::group", grp));
 
-        // Default (no actor) is allowed
+        // Default (actor == 0) is allowed
         assert(pdb.write("/org/proj/readme", String("v1")));
 
-        // Group member (alice) can read and write; outsider (eve) is denied
-        assert(pdb.read<String>("/org/proj/readme", actorEx("alice")) == "v1");
-        assert(pdb.write("/org/proj/readme", String("v2"), actorEx("alice")) == true);
-        assert(pdb.read<String>("/org/proj/readme", actorEx("eve")).isEmpty());
-        assert(pdb.write("/org/proj/readme", String("hacked"), actorEx("eve")) == false);
+        // Group member (aliceActor) can read and write; outsider (eveActor) is denied
+        assert(pdb.read<String>("/org/proj/readme", Bough(), aliceActor) == "v1");
+        assert(pdb.write("/org/proj/readme", String("v2"), Bough(), aliceActor) == true);
+        assert(pdb.read<String>("/org/proj/readme", Bough(), eveActor).isEmpty());
+        assert(pdb.write("/org/proj/readme", String("hacked"), Bough(), eveActor) == false);
         assert(pdb.read<String>("/org/proj/readme") == "v2");
 
-        // Non-owner group member cannot overwrite ::owner or ::write
-        assert(pdb.write("/org/::owner", String("eve"), actorEx("alice")) == false);
+        // Open handle with actor check once, then read/write via handleId
+        u64 aliceH = pdb.open("/org/proj/readme", Bough(), aliceActor);
+        assert(aliceH != 0);
+        assert(pdb.read<String>(aliceH) == "v2");
+        assert(pdb.write(aliceH, String("v3")) == true);
+        assert(pdb.read<String>(aliceH) == "v3");
+        pdb.close(aliceH);
 
-        // Owner can always read, write, and remove
-        assert(pdb.write("/org/proj/secret", String("top"), actorEx(ownerPub)) == true);
-        assert(pdb.read<String>("/org/proj/secret", actorEx(ownerPub)) == "top");
+        // Non-actor group member cannot overwrite ::actor or ::write
+        assert(pdb.write("/org/::actor", String("eve"), Bough(), aliceActor) == false);
+
+        // Owner actor can always read, write, and remove
+        assert(pdb.write("/org/proj/secret", String("top"), Bough(), ownerActor) == true);
+        assert(pdb.read<String>("/org/proj/secret", Bough(), ownerActor) == "top");
 
         // More specific shadow rule on /org/proj/locked blocks bob, allows alice
         assert(pdb.write("/org/proj/locked/data", String("init")));
         assert(pdb.write("/org/proj/locked/::noWrite", String("devs")));
-        assert(pdb.write("/org/proj/locked/::write", String("alice")));
-        assert(pdb.write("/org/proj/locked/data", String("by_bob"), actorEx("bob")) == false);
-        assert(pdb.write("/org/proj/locked/data", String("by_alice"), actorEx("alice")) == true);
+        assert(pdb.write("/org/proj/locked/::write", String::fromNumber(aliceActor)));
+        assert(pdb.write("/org/proj/locked/data", String("by_bob"), Bough(), bobActor) == false);
+        assert(pdb.write("/org/proj/locked/data", String("by_alice"), Bough(), aliceActor) == true);
         assert(pdb.read<String>("/org/proj/locked/data") == "by_alice");
 
-        // Specific ::owner shadow blocks parent owner
-        EdKeypair subOwnerKp = EdKeypair::generate();
+        // Specific ::actor shadow blocks parent actor
+        Keypair subOwnerKp = Keypair::generate();
         String subPub(subOwnerKp.publicKey().data, 32);
-        assert(pdb.write("/org/proj/sub/::owner", subPub));
+        assert(pdb.write("/org/proj/sub/::actor", subPub));
         assert(pdb.write("/org/proj/sub/::noWrite", String("*")));
-        assert(pdb.write("/org/proj/sub/item", String("x"), actorEx(ownerPub)) == false);
-        assert(pdb.write("/org/proj/sub/item", String("y"), actorEx(subPub)) == true);
+        assert(pdb.write("/org/proj/sub/item", String("x"), Bough(), ownerActor) == false);
 
         // ::sign verification (active regardless of actor)
         Bough signedDoc;
@@ -2332,7 +2583,7 @@ void test_bough_petrify_perms_and_sign() {
         u512 sig = subOwnerKp.sign(canonical);
         String sigStr(sig.data, 64);
 
-        // Valid signature under /org/proj/sub (inherits subPub as ::owner)
+        // Valid signature under /org/proj/sub (inherits subPub as ::actor)
         signedDoc.addChild(new BoughString(Path("::sign"), sigStr));
         assert(pdb.set("/org/proj/sub/signedDoc", signedDoc) == true);
 
@@ -2342,10 +2593,58 @@ void test_bough_petrify_perms_and_sign() {
         assert(pdb.set("/org/proj/sub/tamperedDoc", tampered) == false);
         assert(!pdb.has("/org/proj/sub/tamperedDoc"));
 
-        // Invalid 32-byte owner key must reject ::sign
-        assert(pdb.write("/bad_owner/::owner", String("not_32_bytes")));
-        assert(pdb.write("/bad_owner/doc/x", 1));
-        assert(pdb.write("/bad_owner/doc/::sign", sigStr) == false);
+        // Invalid 32-byte actor key must reject ::sign
+        assert(pdb.write("/bad_actor/::actor", String("not_32_bytes")));
+        assert(pdb.write("/bad_actor/doc/x", 1));
+        assert(pdb.write("/bad_actor/doc/::sign", sigStr) == false);
+    }
+
+    // 2. Allocator mode: erasePrecision <= 1 (byte 0, no magic) vs erasePrecision > 1 (3-byte magic "PET")
+    {
+        String raDisk;
+        Petrify ra;
+        ra.erasePrecision = 1; // random-access mode
+        ra.onWrite = [&](u64 pos, const String &data) {
+            usz end = (usz)pos + data.size();
+            while (raDisk.size() < end) raDisk.push('\0');
+            for (usz i = 0; i < data.size(); ++i) raDisk[(usz)pos + i] = data[i];
+        };
+        ra.onRead = [&](u64 pos, u64 len) -> String {
+            if (pos >= raDisk.size()) return "";
+            usz avail = raDisk.size() - (usz)pos;
+            usz n = (len < avail) ? (usz)len : avail;
+            return raDisk.substring((usz)pos, (usz)pos + n);
+        };
+        assert(ra.write("cfg/mode", String("random")));
+        assert(ra.allocatorPosition() == 0);
+        // No 3-byte "PET" magic header at byte 0
+        assert(!(raDisk.size() >= 3 && raDisk[0] == 'P' && raDisk[1] == 'E' && raDisk[2] == 'T'));
+
+        Petrify ra2;
+        ra2.erasePrecision = 1;
+        ra2.onRead = ra.onRead;
+        ra2.onWrite = ra.onWrite;
+        assert(ra2.read<String>("cfg/mode") == "random");
+
+        String flashDisk;
+        Petrify fl;
+        fl.erasePrecision = 512;
+        fl.maxSize = 64 * 1024;
+        fl.onWrite = [&](u64 pos, const String &data) {
+            usz end = (usz)pos + data.size();
+            while (flashDisk.size() < end) flashDisk.push('\0');
+            for (usz i = 0; i < data.size(); ++i) flashDisk[(usz)pos + i] = data[i];
+        };
+        fl.onRead = [&](u64 pos, u64 len) -> String {
+            if (pos >= flashDisk.size()) return "";
+            usz avail = flashDisk.size() - (usz)pos;
+            usz n = (len < avail) ? (usz)len : avail;
+            return flashDisk.substring((usz)pos, (usz)pos + n);
+        };
+        assert(fl.write("cfg/mode", String("flash")));
+        u64 apos = fl.allocatorPosition();
+        assert(flashDisk.size() >= apos + 3);
+        assert(flashDisk[(usz)apos] == 'P' && flashDisk[(usz)apos + 1] == 'E' && flashDisk[(usz)apos + 2] == 'T');
     }
 
     printf("  PASS: Permissions, Ownership, Groups, and ::sign\n");
